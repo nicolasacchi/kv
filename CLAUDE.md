@@ -43,22 +43,24 @@ Resolution order: `--api-key` flag > `KLAVIYO_API_KEY` env > `KV_API_KEY` env > 
 --json                Force JSON output
 --jq STRING           gjson path filter (implies --json)
 --revision STRING     API revision header (default: 2026-10-15)
---max-results INT     Cap total results (default: 0 = unlimited)
+--max-results INT     Cap total results (default: 0 = no cap, max 50 pages; CLAUDECODE callers default to 100)
 --no-paginate         First page only
 --raw                 Skip JSON:API flattening
 --verbose             Log request/response to stderr
---quiet               Suppress non-error output
---output-dir STRING   Directory for exports
+--yes / --confirm     Confirm destructive verbs
+--dry-run             Print any state-changing request (method, path, body) and exit 0 without sending; reads still run
 ```
 
 ## Gotchas
+
+- `--dry-run` is enforced in the client layer for every command: writes are previewed, never sent. Report/aggregate/render POSTs are read-only (`PostRead`) and still run. Retries: network errors and 5xx only for idempotent methods and read-only POSTs; 429 for all; Retry-After capped at 60s
 
 - `--jq` uses **gjson** syntax, NOT jq. Array iteration: `#.field`. Object extraction: `#.{a:a,b:b}`
 - Default revision 2026-10-15 = omnichannel campaigns: `campaigns list` takes no `--status`/`--channel` filter (not filterable); `create` sends no channel. With `--revision` < 2026-10-15 the legacy behaviour (channel filter defaulting to email) is kept
 - Report commands (`campaigns report`, `flows report`, `segments report`) **require** `--conversion-metric-id`
 - `metrics aggregates` **requires** `--start` and `--end`
 - `webhooks` endpoints require Klaviyo Advanced KDP plan (403 without it)
-- Pagination is automatic. Use `--max-results N` to cap or `--no-paginate` for first page only
+- Pagination is automatic, capped at 50 pages: if more pages exist the rows fetched are printed, a warning goes to stderr and the exit code is 1 (kind `truncated`) — narrow with filters. Use `--max-results N` to cap or `--no-paginate` for first page only
 - Rate limits (429) are auto-retried with `Retry-After` header, up to 3 retries
 
 ## Command Reference

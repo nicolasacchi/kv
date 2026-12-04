@@ -48,11 +48,7 @@ var flowsListCmd = &cobra.Command{
 			return printData("flows.list", client.FlattenResponse(resp, rawFlag))
 		}
 
-		data, err := c.GetAll(ctx, "flows", params, maxResultsFlag)
-		if err != nil {
-			return err
-		}
-		return printData("flows.list", client.FlattenRaw(data, rawFlag))
+		return printList("flows.list", c, ctx, "flows", params)
 	},
 }
 
@@ -171,7 +167,7 @@ Use 'kv metrics list' to find metric IDs.`,
 			"filter":               fmt.Sprintf("equals(flow_id,\"%s\")", args[0]),
 		})
 
-		resp, err := c.Post(ctx, "flow-values-reports", body)
+		resp, err := c.PostRead(ctx, "flow-values-reports", body)
 		if err != nil {
 			return err
 		}

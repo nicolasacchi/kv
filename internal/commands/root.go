@@ -1,6 +1,10 @@
 package commands
 
 import (
+	"context"
+	"errors"
+	"net/url"
+
 	cliout "github.com/nicolasacchi/clicore/output"
 	"github.com/nicolasacchi/kv/internal/client"
 	"github.com/nicolasacchi/kv/internal/config"
@@ -17,10 +21,8 @@ var (
 	jqFlag         string
 	rawFlag        bool
 	verboseFlag    bool
-	quietFlag      bool
 	maxResultsFlag int
 	noPaginateFlag bool
-	outputDirFlag  string
 )
 
 var rootCmd = &cobra.Command{
@@ -47,17 +49,42 @@ func Execute() error {
 	return rootCmd.Execute()
 }
 
+// apiBaseURL overrides the Klaviyo base URL (tests only; empty = production).
+var apiBaseURL string
+
 func getClient(cmd *cobra.Command) (*client.Client, error) {
 	apiKey, err := config.LoadAPIKey(apiKeyFlag, projectFlag)
 	if err != nil {
 		return nil, err
 	}
 	revision := config.LoadRevision(revisionFlag, projectFlag)
-	return client.New(apiKey, "", revision, verboseFlag), nil
+	c := client.New(apiKey, apiBaseURL, revision, verboseFlag)
+	if dryRunFlag {
+		c.SetDryRun(true, cmd.OutOrStdout())
+	}
+	return c, nil
 }
 
 func isJSONMode() bool {
 	return output.IsJSON(jsonFlag, jqFlag)
+}
+
+// printList fetches every page of a list endpoint (stopping at the resolved
+// result cap) and prints it. If pagination was cut short by the page cap the
+// rows fetched so far are still printed, then the truncation error is returned
+// so the exit code is non-zero.
+func printList(command string, c *client.Client, ctx context.Context, path string, params url.Values) error {
+	data, err := c.GetAll(ctx, path, params, cliout.ResolveLimit(maxResultsFlag))
+	if err != nil {
+		var apiErr *client.APIError
+		if errors.As(err, &apiErr) && apiErr.Kind == "truncated" {
+			if perr := printData(command, client.FlattenRaw(data, rawFlag)); perr != nil {
+				return perr
+			}
+		}
+		return err
+	}
+	return printData(command, client.FlattenRaw(data, rawFlag))
 }
 
 func printData(command string, data []byte) error {
@@ -76,8 +103,6 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&jqFlag, "jq", "", "Apply gjson path filter to JSON output")
 	rootCmd.PersistentFlags().BoolVar(&rawFlag, "raw", false, "Output raw JSON:API response without flattening")
 	rootCmd.PersistentFlags().BoolVar(&verboseFlag, "verbose", false, "Print request/response details to stderr")
-	rootCmd.PersistentFlags().BoolVar(&quietFlag, "quiet", false, "Suppress non-error output")
-	rootCmd.PersistentFlags().IntVar(&maxResultsFlag, "max-results", 0, "Maximum results to return (0 = unlimited)")
+	rootCmd.PersistentFlags().IntVar(&maxResultsFlag, "max-results", 0, "Maximum results to return (0 = no cap, up to 50 pages; CLAUDECODE callers default to 100)")
 	rootCmd.PersistentFlags().BoolVar(&noPaginateFlag, "no-paginate", false, "Return first page only, don't auto-paginate")
-	rootCmd.PersistentFlags().StringVar(&outputDirFlag, "output-dir", "", "Directory for file exports (default: current directory)")
 }

@@ -39,11 +39,7 @@ var imagesListCmd = &cobra.Command{
 			return printData("images.list", client.FlattenResponse(resp, rawFlag))
 		}
 
-		data, err := c.GetAll(ctx, "images", nil, maxResultsFlag)
-		if err != nil {
-			return err
-		}
-		return printData("images.list", client.FlattenRaw(data, rawFlag))
+		return printList("images.list", c, ctx, "images", nil)
 	},
 }
 

@@ -40,11 +40,7 @@ var webhooksListCmd = &cobra.Command{
 			return printData("webhooks.list", client.FlattenResponse(resp, rawFlag))
 		}
 
-		data, err := c.GetAll(ctx, "webhooks", nil, maxResultsFlag)
-		if err != nil {
-			return err
-		}
-		return printData("webhooks.list", client.FlattenRaw(data, rawFlag))
+		return printList("webhooks.list", c, ctx, "webhooks", nil)
 	},
 }
 

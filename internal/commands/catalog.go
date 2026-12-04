@@ -50,11 +50,7 @@ var catalogItemsListCmd = &cobra.Command{
 			return printData("catalog.items.list", client.FlattenResponse(resp, rawFlag))
 		}
 
-		data, err := c.GetAll(ctx, "catalog-items", nil, maxResultsFlag)
-		if err != nil {
-			return err
-		}
-		return printData("catalog.items.list", client.FlattenRaw(data, rawFlag))
+		return printList("catalog.items.list", c, ctx, "catalog-items", nil)
 	},
 }
 
@@ -203,11 +199,7 @@ var catalogVariantsListCmd = &cobra.Command{
 			return printData("catalog.variants.list", client.FlattenResponse(resp, rawFlag))
 		}
 
-		data, err := c.GetAll(ctx, path, nil, maxResultsFlag)
-		if err != nil {
-			return err
-		}
-		return printData("catalog.variants.list", client.FlattenRaw(data, rawFlag))
+		return printList("catalog.variants.list", c, ctx, path, nil)
 	},
 }
 

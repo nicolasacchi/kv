@@ -15,6 +15,9 @@ var version = "dev"
 func main() {
 	commands.SetVersion(version)
 	if err := commands.Execute(); err != nil {
+		if errors.Is(err, client.ErrDryRun) {
+			return // preview already printed; exit 0
+		}
 		var apiErr *client.APIError
 		if errors.As(err, &apiErr) {
 			output.PrintError(apiErr.Error(), apiErr.StatusCode)

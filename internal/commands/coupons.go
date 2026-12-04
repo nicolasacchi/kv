@@ -42,11 +42,7 @@ var couponsListCmd = &cobra.Command{
 			return printData("coupons.list", client.FlattenResponse(resp, rawFlag))
 		}
 
-		data, err := c.GetAll(ctx, "coupons", nil, maxResultsFlag)
-		if err != nil {
-			return err
-		}
-		return printData("coupons.list", client.FlattenRaw(data, rawFlag))
+		return printList("coupons.list", c, ctx, "coupons", nil)
 	},
 }
 
@@ -185,11 +181,7 @@ var couponsCodesListCmd = &cobra.Command{
 			return printData("coupons.codes.list", client.FlattenResponse(resp, rawFlag))
 		}
 
-		data, err := c.GetAll(ctx, path, nil, maxResultsFlag)
-		if err != nil {
-			return err
-		}
-		return printData("coupons.codes.list", client.FlattenRaw(data, rawFlag))
+		return printList("coupons.codes.list", c, ctx, path, nil)
 	},
 }
 

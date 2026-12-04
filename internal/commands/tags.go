@@ -39,11 +39,7 @@ var tagsListCmd = &cobra.Command{
 			return printData("tags.list", client.FlattenResponse(resp, rawFlag))
 		}
 
-		data, err := c.GetAll(ctx, "tags", nil, maxResultsFlag)
-		if err != nil {
-			return err
-		}
-		return printData("tags.list", client.FlattenRaw(data, rawFlag))
+		return printList("tags.list", c, ctx, "tags", nil)
 	},
 }
 
