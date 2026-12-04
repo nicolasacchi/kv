@@ -3,7 +3,9 @@ package commands
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
+	"os"
 
 	cliout "github.com/nicolasacchi/clicore/output"
 	"github.com/nicolasacchi/kv/internal/client"
@@ -74,7 +76,13 @@ func isJSONMode() bool {
 // rows fetched so far are still printed, then the truncation error is returned
 // so the exit code is non-zero.
 func printList(command string, c *client.Client, ctx context.Context, path string, params url.Values) error {
-	data, err := c.GetAll(ctx, path, params, cliout.ResolveLimit(maxResultsFlag))
+	limit := cliout.ResolveLimit(maxResultsFlag)
+	data, more, err := c.GetAllMore(ctx, path, params, limit)
+	if err == nil && more && maxResultsFlag == 0 {
+		// Implicit agent cap (CLAUDECODE): say so, as clicore's own note can no
+		// longer fire once the cap is applied at fetch time.
+		fmt.Fprintf(os.Stderr, "note: output capped to %d rows (CLAUDECODE); more exist, pass --max-results N\n", limit)
+	}
 	if err != nil {
 		var apiErr *client.APIError
 		if errors.As(err, &apiErr) && apiErr.Kind == "truncated" {

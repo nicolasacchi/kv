@@ -70,6 +70,11 @@ func resetFlags(c *cobra.Command) {
 // TestDryRunSendsNoWrites walks the whole command tree with --dry-run and a
 // fake server and fails if any state-changing request reaches it.
 func TestDryRunSendsNoWrites(t *testing.T) {
+	// Hermetic: the walker runs `kv config ...` leaves, which write the config file.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("KLAVIYO_API_KEY", "")
+	t.Setenv("KV_API_KEY", "")
 	var mu sync.Mutex
 	var writes []string
 	var reads int

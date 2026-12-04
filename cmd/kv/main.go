@@ -20,7 +20,9 @@ func main() {
 		}
 		var apiErr *client.APIError
 		if errors.As(err, &apiErr) {
-			output.PrintError(apiErr.Error(), apiErr.StatusCode)
+			if apiErr.Kind != "truncated" { // partial rows already on stdout; keep it one JSON value
+				output.PrintError(apiErr.Error(), apiErr.StatusCode)
+			}
 			fmt.Fprintln(os.Stderr, "Error:", apiErr.Error())
 			if apiErr.Hint != "" {
 				fmt.Fprintln(os.Stderr, "Hint:", apiErr.Hint)

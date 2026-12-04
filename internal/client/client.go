@@ -106,6 +106,13 @@ func (c *Client) Get(ctx context.Context, path string, params url.Values) (*JSON
 // while more pages exist and maxResults is not satisfied, the rows fetched so
 // far are returned together with a "truncated" APIError and a stderr warning.
 func (c *Client) GetAll(ctx context.Context, path string, params url.Values, maxResults int) (json.RawMessage, error) {
+	data, _, err := c.GetAllMore(ctx, path, params, maxResults)
+	return data, err
+}
+
+// GetAllMore is GetAll that also reports whether more rows exist beyond the
+// returned ones because pagination stopped on the maxResults cap.
+func (c *Client) GetAllMore(ctx context.Context, path string, params url.Values, maxResults int) (json.RawMessage, bool, error) {
 	u := c.buildURL(path, params)
 
 	var allItems []json.RawMessage
@@ -114,23 +121,24 @@ func (c *Client) GetAll(ctx context.Context, path string, params url.Values, max
 		resp, err := c.doRequest(ctx, http.MethodGet, u, nil, false)
 		if err != nil {
 			if len(allItems) > 0 {
-				return mergeItems(allItems), err
+				return mergeItems(allItems), false, err
 			}
-			return nil, err
+			return nil, false, err
 		}
 
 		// Parse data — could be array or single object
 		var items []json.RawMessage
 		if err := json.Unmarshal(resp.Data, &items); err != nil {
 			// Single object, return as-is
-			return resp.Data, nil
+			return resp.Data, false, nil
 		}
 		allItems = append(allItems, items...)
 
 		// Check max results cap
 		if maxResults > 0 && len(allItems) >= maxResults {
+			more := len(allItems) > maxResults || (resp.Links != nil && resp.Links.Next != "")
 			allItems = allItems[:maxResults]
-			break
+			return mergeItems(allItems), more, nil
 		}
 
 		// Check for next page
@@ -138,8 +146,7 @@ func (c *Client) GetAll(ctx context.Context, path string, params url.Values, max
 			break
 		}
 		if page == MaxPages-1 {
-			fmt.Fprintf(os.Stderr, "warning: stopped after %d pages (%d rows); more exist\n", MaxPages, len(allItems))
-			return mergeItems(allItems), &APIError{
+			return mergeItems(allItems), true, &APIError{
 				Kind:   "truncated",
 				Detail: fmt.Sprintf("stopped after %d pages (%d rows); more exist", MaxPages, len(allItems)),
 				Hint:   "narrow the query with filters; --max-results does not raise the page cap",
@@ -148,7 +155,7 @@ func (c *Client) GetAll(ctx context.Context, path string, params url.Values, max
 		u = resp.Links.Next
 	}
 
-	return mergeItems(allItems), nil
+	return mergeItems(allItems), false, nil
 }
 
 // Post performs a POST request with a JSON body.
