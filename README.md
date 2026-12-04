@@ -66,14 +66,12 @@ revision = "2026-10-15"
 | `--json` | false | Force JSON output (auto-enabled when piped) |
 | `--jq` | — | gjson path filter (implies `--json`) |
 | `--revision` | `2026-10-15` | API revision header |
-| `--max-results` | 0 | Cap results (0 = unlimited) |
+| `--max-results` | 0 | Cap results (0 = no cap, up to 50 pages; exits 1 with a warning if more pages exist) |
 | `--no-paginate` | false | First page only |
 | `--raw` | false | Output raw JSON:API (no flattening) |
 | `--verbose` | false | Request details to stderr |
-| `--quiet` | false | Suppress non-error output |
 | `--yes` / `--confirm` | false | Confirm destructive operations (deletes, suppress, merge, send, GDPR deletion) |
 | `--dry-run` | false | Print the intended mutation and exit without sending |
-| `--output-dir` | `.` | Directory for file exports |
 
 ## Output
 

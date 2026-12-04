@@ -45,11 +45,7 @@ var metricsListCmd = &cobra.Command{
 			return printData("metrics.list", client.FlattenResponse(resp, rawFlag))
 		}
 
-		data, err := c.GetAll(ctx, "metrics", params, maxResultsFlag)
-		if err != nil {
-			return err
-		}
-		return printData("metrics.list", client.FlattenRaw(data, rawFlag))
+		return printList("metrics.list", c, ctx, "metrics", params)
 	},
 }
 
@@ -145,7 +141,7 @@ Examples:
 		}
 
 		body := jsonapiBody("metric-aggregate", attrs)
-		resp, err := c.Post(ctx, "metric-aggregates", body)
+		resp, err := c.PostRead(ctx, "metric-aggregates", body)
 		if err != nil {
 			return err
 		}

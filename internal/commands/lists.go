@@ -40,11 +40,7 @@ var listsListCmd = &cobra.Command{
 			return printData("lists.list", client.FlattenResponse(resp, rawFlag))
 		}
 
-		data, err := c.GetAll(ctx, "lists", nil, maxResultsFlag)
-		if err != nil {
-			return err
-		}
-		return printData("lists.list", client.FlattenRaw(data, rawFlag))
+		return printList("lists.list", c, ctx, "lists", nil)
 	},
 }
 
@@ -167,11 +163,7 @@ var listsMembersCmd = &cobra.Command{
 			return printData("lists.members", client.FlattenResponse(resp, rawFlag))
 		}
 
-		data, err := c.GetAll(ctx, path, nil, maxResultsFlag)
-		if err != nil {
-			return err
-		}
-		return printData("lists.members", client.FlattenRaw(data, rawFlag))
+		return printList("lists.members", c, ctx, path, nil)
 	},
 }
 

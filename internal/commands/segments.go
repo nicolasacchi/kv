@@ -40,11 +40,7 @@ var segmentsListCmd = &cobra.Command{
 			return printData("segments.list", client.FlattenResponse(resp, rawFlag))
 		}
 
-		data, err := c.GetAll(ctx, "segments", nil, maxResultsFlag)
-		if err != nil {
-			return err
-		}
-		return printData("segments.list", client.FlattenRaw(data, rawFlag))
+		return printList("segments.list", c, ctx, "segments", nil)
 	},
 }
 
@@ -212,7 +208,7 @@ Use 'kv metrics list' to find metric IDs.`,
 			"filter":               fmt.Sprintf("equals(segment_id,\"%s\")", args[0]),
 		})
 
-		resp, err := c.Post(ctx, "segment-values-reports", body)
+		resp, err := c.PostRead(ctx, "segment-values-reports", body)
 		if err != nil {
 			return err
 		}

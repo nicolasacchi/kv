@@ -40,11 +40,7 @@ var templatesListCmd = &cobra.Command{
 			return printData("templates.list", client.FlattenResponse(resp, rawFlag))
 		}
 
-		data, err := c.GetAll(ctx, "templates", nil, maxResultsFlag)
-		if err != nil {
-			return err
-		}
-		return printData("templates.list", client.FlattenRaw(data, rawFlag))
+		return printList("templates.list", c, ctx, "templates", nil)
 	},
 }
 
@@ -92,7 +88,7 @@ var templatesRenderCmd = &cobra.Command{
 		}
 
 		body := jsonapiBody("template", attrs)
-		resp, err := c.Post(ctx, "template-render", body)
+		resp, err := c.PostRead(ctx, "template-render", body)
 		if err != nil {
 			return err
 		}

@@ -56,11 +56,7 @@ var eventsListCmd = &cobra.Command{
 			return printData("events.list", client.FlattenResponse(resp, rawFlag))
 		}
 
-		data, err := c.GetAll(ctx, "events", params, maxResultsFlag)
-		if err != nil {
-			return err
-		}
-		return printData("events.list", client.FlattenRaw(data, rawFlag))
+		return printList("events.list", c, ctx, "events", params)
 	},
 }
 

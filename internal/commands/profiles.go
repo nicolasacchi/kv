@@ -53,11 +53,7 @@ var profilesListCmd = &cobra.Command{
 			return printData("profiles.list", client.FlattenResponse(resp, rawFlag))
 		}
 
-		data, err := c.GetAll(ctx, "profiles", params, maxResultsFlag)
-		if err != nil {
-			return err
-		}
-		return printData("profiles.list", client.FlattenRaw(data, rawFlag))
+		return printList("profiles.list", c, ctx, "profiles", params)
 	},
 }
 

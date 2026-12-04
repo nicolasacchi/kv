@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -24,7 +25,9 @@ const (
 	MaxRetries      = 3
 	MaxPages        = 50
 	Timeout         = 30 * time.Second
-	ContentType     = "application/vnd.api+json"
+	// MaxRetryAfter caps how long a Retry-After header can make us wait.
+	MaxRetryAfter = 60 * time.Second
+	ContentType   = "application/vnd.api+json"
 )
 
 type Client struct {
@@ -34,6 +37,23 @@ type Client struct {
 	revision   string
 	verbose    bool
 	maxRetries int
+	dryRun     bool
+	dryOut     io.Writer
+}
+
+// ErrDryRun is returned instead of sending a state-changing request when
+// dry-run mode is on. The preview has already been printed; callers should
+// treat it as a successful (exit 0) outcome.
+var ErrDryRun = errors.New("dry-run: no changes made")
+
+// SetDryRun turns dry-run mode on or off. While on, every state-changing
+// request is printed to out (os.Stdout when nil) and NOT sent; reads still run.
+func (c *Client) SetDryRun(on bool, out io.Writer) {
+	c.dryRun = on
+	if out == nil {
+		out = os.Stdout
+	}
+	c.dryOut = out
 }
 
 // JSONAPIResponse represents a Klaviyo JSON:API response.
@@ -78,65 +98,90 @@ func New(apiKey, baseURL, revision string, verbose bool) *Client {
 // Get performs a single-page GET request.
 func (c *Client) Get(ctx context.Context, path string, params url.Values) (*JSONAPIResponse, error) {
 	u := c.buildURL(path, params)
-	return c.doRequest(ctx, http.MethodGet, u, nil)
+	return c.doRequest(ctx, http.MethodGet, u, nil, false)
 }
 
 // GetAll performs an auto-paginating GET, following links.next.
-// maxResults of 0 means unlimited.
+// maxResults of 0 means unlimited (up to MaxPages pages). When MaxPages is hit
+// while more pages exist and maxResults is not satisfied, the rows fetched so
+// far are returned together with a "truncated" APIError and a stderr warning.
 func (c *Client) GetAll(ctx context.Context, path string, params url.Values, maxResults int) (json.RawMessage, error) {
+	data, _, err := c.GetAllMore(ctx, path, params, maxResults)
+	return data, err
+}
+
+// GetAllMore is GetAll that also reports whether more rows exist beyond the
+// returned ones because pagination stopped on the maxResults cap.
+func (c *Client) GetAllMore(ctx context.Context, path string, params url.Values, maxResults int) (json.RawMessage, bool, error) {
 	u := c.buildURL(path, params)
 
 	var allItems []json.RawMessage
 
 	for page := 0; page < MaxPages; page++ {
-		resp, err := c.doRequest(ctx, http.MethodGet, u, nil)
+		resp, err := c.doRequest(ctx, http.MethodGet, u, nil, false)
 		if err != nil {
 			if len(allItems) > 0 {
-				return mergeItems(allItems), err
+				return mergeItems(allItems), false, err
 			}
-			return nil, err
+			return nil, false, err
 		}
 
 		// Parse data — could be array or single object
 		var items []json.RawMessage
 		if err := json.Unmarshal(resp.Data, &items); err != nil {
 			// Single object, return as-is
-			return resp.Data, nil
+			return resp.Data, false, nil
 		}
 		allItems = append(allItems, items...)
 
 		// Check max results cap
 		if maxResults > 0 && len(allItems) >= maxResults {
+			more := len(allItems) > maxResults || (resp.Links != nil && resp.Links.Next != "")
 			allItems = allItems[:maxResults]
-			break
+			return mergeItems(allItems), more, nil
 		}
 
 		// Check for next page
 		if resp.Links == nil || resp.Links.Next == "" {
 			break
 		}
+		if page == MaxPages-1 {
+			return mergeItems(allItems), true, &APIError{
+				Kind:   "truncated",
+				Detail: fmt.Sprintf("stopped after %d pages (%d rows); more exist", MaxPages, len(allItems)),
+				Hint:   "narrow the query with filters; --max-results does not raise the page cap",
+			}
+		}
 		u = resp.Links.Next
 	}
 
-	return mergeItems(allItems), nil
+	return mergeItems(allItems), false, nil
 }
 
 // Post performs a POST request with a JSON body.
 func (c *Client) Post(ctx context.Context, path string, body any) (*JSONAPIResponse, error) {
 	u := c.buildURL(path, nil)
-	return c.doJSON(ctx, http.MethodPost, u, body)
+	return c.doJSON(ctx, http.MethodPost, u, body, false)
+}
+
+// PostRead performs a POST that only reads (report / aggregate / render
+// endpoints). It is exempt from dry-run and safe to retry on network errors
+// and 5xx.
+func (c *Client) PostRead(ctx context.Context, path string, body any) (*JSONAPIResponse, error) {
+	u := c.buildURL(path, nil)
+	return c.doJSON(ctx, http.MethodPost, u, body, true)
 }
 
 // Patch performs a PATCH request with a JSON body.
 func (c *Client) Patch(ctx context.Context, path string, body any) (*JSONAPIResponse, error) {
 	u := c.buildURL(path, nil)
-	return c.doJSON(ctx, http.MethodPatch, u, body)
+	return c.doJSON(ctx, http.MethodPatch, u, body, false)
 }
 
 // Delete performs a DELETE request.
 func (c *Client) Delete(ctx context.Context, path string) error {
 	u := c.buildURL(path, nil)
-	_, err := c.doRequest(ctx, http.MethodDelete, u, nil)
+	_, err := c.doRequest(ctx, http.MethodDelete, u, nil, false)
 	return err
 }
 
@@ -152,15 +197,36 @@ func (c *Client) buildURL(path string, params url.Values) string {
 	return u
 }
 
-func (c *Client) doJSON(ctx context.Context, method, rawURL string, body any) (*JSONAPIResponse, error) {
+func (c *Client) doJSON(ctx context.Context, method, rawURL string, body any, readOnly bool) (*JSONAPIResponse, error) {
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(body); err != nil {
 		return nil, fmt.Errorf("encode request body: %w", err)
 	}
-	return c.doRequest(ctx, method, rawURL, &buf)
+	return c.doRequest(ctx, method, rawURL, &buf, readOnly)
 }
 
-func (c *Client) doRequest(ctx context.Context, method, rawURL string, body io.Reader) (*JSONAPIResponse, error) {
+// isWrite reports whether a request changes server state. Explicit read-only
+// POSTs (readOnly) are not writes.
+func isWrite(method string, readOnly bool) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	return !readOnly
+}
+
+// canRetryUnsafe reports whether transport errors and 5xx may be retried:
+// only idempotent methods and explicitly read-only POSTs. (429 is always
+// retryable: the server did not process the request.)
+func canRetryUnsafe(method string, readOnly bool) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPut, http.MethodDelete, http.MethodOptions:
+		return true
+	}
+	return readOnly
+}
+
+func (c *Client) doRequest(ctx context.Context, method, rawURL string, body io.Reader, readOnly bool) (*JSONAPIResponse, error) {
 	// Read body into buffer if present, so we can retry
 	var bodyBytes []byte
 	if body != nil {
@@ -171,11 +237,18 @@ func (c *Client) doRequest(ctx context.Context, method, rawURL string, body io.R
 		}
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, rawURL, bytes.NewReader(bodyBytes))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+	// Dry-run chokepoint: every state-changing request passes through here.
+	if c.dryRun && isWrite(method, readOnly) {
+		out := c.dryOut
+		if out == nil {
+			out = os.Stdout
+		}
+		fmt.Fprintf(out, "--dry-run: would %s %s, no changes made\n", method, redact.URL(rawURL))
+		if len(bodyBytes) > 0 {
+			fmt.Fprintf(out, "%s\n", redact.Body(bodyBytes))
+		}
+		return nil, ErrDryRun
 	}
-	c.setHeaders(req)
 
 	if c.verbose {
 		fmt.Fprintf(os.Stderr, "> %s %s\n", method, redact.URL(rawURL))
@@ -185,7 +258,7 @@ func (c *Client) doRequest(ctx context.Context, method, rawURL string, body io.R
 	}
 
 	start := time.Now()
-	resp, err := c.doWithRetry(ctx, method, rawURL, bodyBytes)
+	resp, err := c.doWithRetry(ctx, method, rawURL, bodyBytes, readOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -230,8 +303,9 @@ func (c *Client) setHeaders(req *http.Request) {
 	}
 }
 
-func (c *Client) doWithRetry(ctx context.Context, method, rawURL string, bodyBytes []byte) (*http.Response, error) {
+func (c *Client) doWithRetry(ctx context.Context, method, rawURL string, bodyBytes []byte, readOnly bool) (*http.Response, error) {
 	var lastErr error
+	safe := canRetryUnsafe(method, readOnly)
 	for attempt := 0; attempt <= c.maxRetries; attempt++ {
 		var bodyReader io.Reader
 		if len(bodyBytes) > 0 {
@@ -246,7 +320,7 @@ func (c *Client) doWithRetry(ctx context.Context, method, rawURL string, bodyByt
 		resp, err := c.http.Do(req)
 		if err != nil {
 			lastErr = fmt.Errorf("request failed: %w", err)
-			if attempt == c.maxRetries {
+			if !safe || attempt == c.maxRetries {
 				return nil, lastErr
 			}
 			delay := retryDelay(attempt, "")
@@ -261,8 +335,8 @@ func (c *Client) doWithRetry(ctx context.Context, method, rawURL string, bodyByt
 			}
 		}
 
-		// Retry on 429 and 5xx
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+		// Retry on 429 (any method) and on 5xx (idempotent / read-only only).
+		if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode >= 500 && safe) {
 			resp.Body.Close()
 			if attempt == c.maxRetries {
 				return nil, &APIError{
@@ -320,13 +394,20 @@ func (c *Client) parseError(body []byte, statusCode int, rawURL string) *APIErro
 	return apiErr
 }
 
+// retryBase is the exponential-backoff unit (a var so tests can shrink it).
+var retryBase = time.Second
+
 func retryDelay(attempt int, retryAfter string) time.Duration {
 	if retryAfter != "" {
 		if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds > 0 {
-			return time.Duration(seconds) * time.Second
+			d := time.Duration(seconds) * time.Second
+			if d > MaxRetryAfter {
+				d = MaxRetryAfter
+			}
+			return d
 		}
 	}
-	base := time.Duration(math.Pow(2, float64(attempt))) * time.Second
+	base := time.Duration(math.Pow(2, float64(attempt))) * retryBase
 	jitter := time.Duration(rand.IntN(500)) * time.Millisecond
 	return base + jitter
 }

@@ -91,11 +91,7 @@ var campaignsListCmd = &cobra.Command{
 			return printData("campaigns.list", client.FlattenResponse(resp, rawFlag))
 		}
 
-		data, err := c.GetAll(ctx, "campaigns", params, maxResultsFlag)
-		if err != nil {
-			return err
-		}
-		return printData("campaigns.list", client.FlattenRaw(data, rawFlag))
+		return printList("campaigns.list", c, ctx, "campaigns", params)
 	},
 }
 
@@ -357,7 +353,7 @@ Available statistics:
 			"filter":               fmt.Sprintf("equals(campaign_id,\"%s\")", args[0]),
 		})
 
-		resp, err := c.Post(ctx, "campaign-values-reports", body)
+		resp, err := c.PostRead(ctx, "campaign-values-reports", body)
 		if err != nil {
 			return err
 		}
