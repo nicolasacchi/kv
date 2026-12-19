@@ -46,7 +46,7 @@ func PrintError(errMsg string, statusCode int) {
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	enc.Encode(errObj)
+	_ = enc.Encode(errObj)
 }
 
 func printJSON(data json.RawMessage) error {
