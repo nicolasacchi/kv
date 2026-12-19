@@ -31,9 +31,12 @@ Resolution order: `--api-key` flag > `KLAVIYO_API_KEY` env > `KV_API_KEY` env > 
 | Code | Meaning |
 |------|---------|
 | 0 | Success |
-| 1 | API error (400, 404, 429, 5xx) |
-| 2 | CLI usage error |
-| 3 | Auth error (401, 403) |
+| 1 | Other error (5xx, network, CLI usage) |
+| 2 | Auth error (401, 403) |
+| 3 | Validation (400, 409, 422) |
+| 4 | Not found (404) |
+| 5 | Rate limited (429) |
+| 6 | Write refused, confirmation required (`write_locked`) |
 
 ## Global Flags
 

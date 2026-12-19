@@ -52,7 +52,7 @@ func requireConfirm(action string) error {
 // (err is a write_locked APIError, exit 6).
 func gate(cmd *cobra.Command, action string) (bool, error) {
 	if dryRunFlag {
-		fmt.Fprintf(cmd.OutOrStdout(), "--dry-run: would %s, no changes made\n", action)
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "--dry-run: would %s, no changes made\n", action)
 		return true, nil
 	}
 	if err := requireConfirm(action); err != nil {

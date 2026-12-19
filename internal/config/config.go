@@ -119,16 +119,31 @@ func AddProject(name, apiKey, revision string) error {
 	return saveConfigFile(cfg)
 }
 
-func RemoveProject(name string) error {
+// loadExistingProject loads the config file and checks that the named project
+// exists. Shared by the real write paths and their --dry-run previews so both
+// fail identically.
+func loadExistingProject(name string) (*Config, error) {
 	cfg, err := loadConfigFile()
 	if err != nil {
-		return fmt.Errorf("no config file found")
-	}
-	if cfg.Projects == nil {
-		return fmt.Errorf("project %q not found", name)
+		return nil, fmt.Errorf("no config file found")
 	}
 	if _, ok := cfg.Projects[name]; !ok {
-		return fmt.Errorf("project %q not found", name)
+		return nil, fmt.Errorf("project %q not found", name)
+	}
+	return cfg, nil
+}
+
+// CheckProjectExists returns the error RemoveProject / SetDefaultProject would
+// return for an unknown project, without writing anything.
+func CheckProjectExists(name string) error {
+	_, err := loadExistingProject(name)
+	return err
+}
+
+func RemoveProject(name string) error {
+	cfg, err := loadExistingProject(name)
+	if err != nil {
+		return err
 	}
 	delete(cfg.Projects, name)
 	if cfg.DefaultProject == name {
@@ -145,15 +160,9 @@ func RemoveProject(name string) error {
 }
 
 func SetDefaultProject(name string) error {
-	cfg, err := loadConfigFile()
+	cfg, err := loadExistingProject(name)
 	if err != nil {
-		return fmt.Errorf("no config file found")
-	}
-	if cfg.Projects == nil {
-		return fmt.Errorf("project %q not found", name)
-	}
-	if _, ok := cfg.Projects[name]; !ok {
-		return fmt.Errorf("project %q not found", name)
+		return err
 	}
 	cfg.DefaultProject = name
 	return saveConfigFile(cfg)

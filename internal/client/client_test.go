@@ -312,3 +312,15 @@ func TestDeleteNoContent(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+func TestParseErrorValidationExitCodes(t *testing.T) {
+	c := New("k", "http://example.invalid", "", false)
+	for _, status := range []int{400, 409, 422} {
+		if got := c.parseError(nil, status).ExitCode(); got != 3 {
+			t.Errorf("status %d: expected exit code 3 (validation), got %d", status, got)
+		}
+	}
+	if got := c.parseError(nil, 404).ExitCode(); got != 4 {
+		t.Errorf("404: expected exit code 4, got %d", got)
+	}
+}

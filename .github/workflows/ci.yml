@@ -32,8 +32,7 @@ jobs:
           fi
       - name: Test
         run: go test -race -count=1 ./...
-      - name: Lint (advisory)
-        continue-on-error: true
+      - name: Lint
         uses: golangci/golangci-lint-action@v9
         with:
           version: latest

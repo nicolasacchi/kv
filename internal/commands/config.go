@@ -38,7 +38,7 @@ var configAddCmd = &cobra.Command{
 			return fmt.Errorf("--api-key is required")
 		}
 		if dryRunFlag {
-			fmt.Fprintf(cmd.OutOrStdout(), "--dry-run: would add project %q to the config file, no changes made\n", name)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "--dry-run: would add project %q to the config file, no changes made\n", name)
 			return nil
 		}
 		if err := config.AddProject(name, configAddKey, configAddRevision); err != nil {
@@ -58,7 +58,10 @@ var configRemoveCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		name := args[0]
 		if dryRunFlag {
-			fmt.Fprintf(cmd.OutOrStdout(), "--dry-run: would remove project %q from the config file, no changes made\n", name)
+			if err := config.CheckProjectExists(name); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "--dry-run: would remove project %q from the config file, no changes made\n", name)
 			return nil
 		}
 		if err := config.RemoveProject(name); err != nil {
@@ -108,7 +111,10 @@ var configUseCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		name := args[0]
 		if dryRunFlag {
-			fmt.Fprintf(cmd.OutOrStdout(), "--dry-run: would set the default project to %q, no changes made\n", name)
+			if err := config.CheckProjectExists(name); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "--dry-run: would set the default project to %q, no changes made\n", name)
 			return nil
 		}
 		if err := config.SetDefaultProject(name); err != nil {

@@ -81,3 +81,39 @@ func TestConfigWritesHonourDryRun(t *testing.T) {
 		dryRunFlag = false
 	}
 }
+
+func TestConfigDryRunValidatesProject(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+	t.Setenv("KLAVIYO_API_KEY", "")
+	t.Setenv("KV_API_KEY", "")
+
+	for _, verb := range []string{"use", "remove"} {
+		// No config file: dry-run fails exactly like the real command.
+		_, dryErr := runKV(t, "config", verb, "zz-not-a-project", "--dry-run")
+		resetFlags(rootCmd)
+		dryRunFlag = false
+		_, realErr := runKV(t, "config", verb, "zz-not-a-project")
+		if dryErr == nil || realErr == nil {
+			t.Fatalf("%s: both must fail (dry=%v real=%v)", verb, dryErr, realErr)
+		}
+		if dryErr.Error() != realErr.Error() {
+			t.Errorf("%s: dry-run error %q != real error %q", verb, dryErr, realErr)
+		}
+	}
+
+	// Config exists but the project does not.
+	if _, err := runKV(t, "config", "add", "demo", "--api-key", "pk_example"); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	for _, verb := range []string{"use", "remove"} {
+		_, dryErr := runKV(t, "config", verb, "zz-not-a-project", "--dry-run")
+		resetFlags(rootCmd)
+		dryRunFlag = false
+		_, realErr := runKV(t, "config", verb, "zz-not-a-project")
+		if dryErr == nil || realErr == nil || dryErr.Error() != realErr.Error() {
+			t.Errorf("%s: dry=%v real=%v", verb, dryErr, realErr)
+		}
+	}
+}

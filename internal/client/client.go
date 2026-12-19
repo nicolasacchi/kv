@@ -243,9 +243,9 @@ func (c *Client) doRequest(ctx context.Context, method, rawURL string, body io.R
 		if out == nil {
 			out = os.Stdout
 		}
-		fmt.Fprintf(out, "--dry-run: would %s %s, no changes made\n", method, redact.URL(rawURL))
+		_, _ = fmt.Fprintf(out, "--dry-run: would %s %s, no changes made\n", method, redact.URL(rawURL))
 		if len(bodyBytes) > 0 {
-			fmt.Fprintf(out, "%s\n", redact.Body(bodyBytes))
+			_, _ = fmt.Fprintf(out, "%s\n", redact.Body(bodyBytes))
 		}
 		return nil, ErrDryRun
 	}
@@ -262,7 +262,7 @@ func (c *Client) doRequest(ctx context.Context, method, rawURL string, body io.R
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	elapsed := time.Since(start)
 
 	respBody, err := io.ReadAll(resp.Body)
@@ -284,7 +284,7 @@ func (c *Client) doRequest(ctx context.Context, method, rawURL string, body io.R
 		if c.verbose {
 			fmt.Fprintf(os.Stderr, "< Body: %s\n", redact.Body(respBody))
 		}
-		return nil, c.parseError(respBody, resp.StatusCode, rawURL)
+		return nil, c.parseError(respBody, resp.StatusCode)
 	}
 
 	var apiResp JSONAPIResponse
@@ -337,7 +337,7 @@ func (c *Client) doWithRetry(ctx context.Context, method, rawURL string, bodyByt
 
 		// Retry on 429 (any method) and on 5xx (idempotent / read-only only).
 		if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode >= 500 && safe) {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			if attempt == c.maxRetries {
 				return nil, &APIError{
 					StatusCode: resp.StatusCode,
@@ -363,7 +363,7 @@ func (c *Client) doWithRetry(ctx context.Context, method, rawURL string, bodyByt
 	return nil, lastErr
 }
 
-func (c *Client) parseError(body []byte, statusCode int, rawURL string) *APIError {
+func (c *Client) parseError(body []byte, statusCode int) *APIError {
 	apiErr := &APIError{StatusCode: statusCode}
 
 	// Try Klaviyo's JSON:API error format
