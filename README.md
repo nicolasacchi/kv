@@ -99,7 +99,7 @@ kv flows get QQeuKd --jq "name"
 | 0 | Success |
 | 1 | API error (4xx/5xx) |
 | 2 | Auth error (401/403) |
-| 3 | Validation (400) |
+| 3 | Validation (400, 409, 422) |
 | 4 | Not found (404) |
 | 5 | Rate limited (429) |
 | 6 | Write refused — confirmation required (`write_locked`); re-run with `--yes` |

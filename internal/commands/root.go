@@ -99,7 +99,7 @@ func printData(command string, data []byte) error {
 	// Agent-mode row cap: --max-results defaults to 0 (unlimited), so under
 	// CLAUDECODE an unbounded list caps to AgentRowCap; an explicit --max-results
 	// always wins. Shape preserved (stays an array).
-	data = cliout.CapAgentArray(data, maxResultsFlag)
+	data = cliout.CapAgentArrayFlag(data, maxResultsFlag, "max-results")
 	return output.PrintData(command, data, isJSONMode(), jqFlag, rawFlag)
 }
 
