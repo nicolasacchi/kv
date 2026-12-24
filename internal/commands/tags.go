@@ -114,22 +114,8 @@ var tagsAssignCmd = &cobra.Command{
 			return fmt.Errorf("--resource-type and --resource-id are required")
 		}
 
-		body := map[string]any{
-			"data": map[string]any{
-				"type": "tag",
-				"id":   args[0],
-				"relationships": map[string]any{
-					resourceType + "s": map[string]any{
-						"data": []map[string]any{
-							{"type": resourceType, "id": resourceID},
-						},
-					},
-				},
-			},
-		}
-
 		path := fmt.Sprintf("tags/%s/relationships/%ss", args[0], resourceType)
-		_, err = c.Post(ctx, path, body)
+		_, err = c.Post(ctx, path, resourceRefs(resourceType, resourceID))
 		if err != nil {
 			return err
 		}
@@ -208,10 +194,10 @@ var tagsRemoveCmd = &cobra.Command{
 		}
 
 		path := fmt.Sprintf("tags/%s/relationships/%ss", args[0], resourceType)
-		if handled, err := gate(cmd, fmt.Sprintf("remove tag %s from %s", args[0], resourceType)); handled {
+		if handled, err := gate(cmd, fmt.Sprintf("remove tag %s from %s %s", args[0], resourceType, resourceID)); handled {
 			return err
 		}
-		err = c.Delete(ctx, path)
+		err = c.DeleteWithBody(ctx, path, resourceRefs(resourceType, resourceID))
 		if err != nil {
 			return err
 		}

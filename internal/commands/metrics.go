@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 
+	cliout "github.com/nicolasacchi/clicore/output"
 	"github.com/nicolasacchi/kv/internal/client"
 	"github.com/spf13/cobra"
 )
@@ -85,6 +87,11 @@ var metricsAggregatesCmd = &cobra.Command{
 
 Measurements: count, sum_value, unique, average_value, min_value, max_value
 Intervals: day, week, month
+Each output row carries "dates", the start of each interval: dates[i] belongs
+to measurements.<name>[i]. With --by, every page of groups is read; --max-results
+caps the number of groups. Every row repeats the dates: with many groups, --raw
+is much smaller, as it prints them once (attributes.dates, attributes.data).
+
 Group by: $flow, $campaign, $message, $variation, $attributed_channel
 
 Examples:
@@ -141,16 +148,38 @@ Examples:
 		}
 
 		body := jsonapiBody("metric-aggregate", attrs)
-		resp, err := c.PostRead(ctx, "metric-aggregates", body)
-		if err != nil {
-			return err
+		if noPaginateFlag {
+			resp, err := c.PostRead(ctx, "metric-aggregates", body)
+			if err != nil {
+				return err
+			}
+			if resp.Links != nil && resp.Links.Next != "" {
+				fmt.Fprintln(os.Stderr, "note: first page only (--no-paginate); more groups exist")
+			}
+			return printAggregates(resp)
 		}
 
-		if rawFlag {
-			return printData("metrics.aggregates", resp.Data)
+		resp, more, err := c.AggregateAll(ctx, body, cliout.ResolveLimit(maxResultsFlag))
+		if err != nil {
+			if isTruncated(err) {
+				if perr := printAggregates(resp); perr != nil {
+					return perr
+				}
+			}
+			return err
 		}
-		return printData("metrics.aggregates", client.FlattenAggregates(resp))
+		if more {
+			noteCapped()
+		}
+		return printAggregates(resp)
 	},
+}
+
+func printAggregates(resp *client.JSONAPIResponse) error {
+	if rawFlag {
+		return printData("metrics.aggregates", resp.Data)
+	}
+	return printData("metrics.aggregates", client.FlattenAggregates(resp))
 }
 
 func init() {

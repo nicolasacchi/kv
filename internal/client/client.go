@@ -146,11 +146,7 @@ func (c *Client) GetAllMore(ctx context.Context, path string, params url.Values,
 			break
 		}
 		if page == MaxPages-1 {
-			return mergeItems(allItems), true, &APIError{
-				Kind:   "truncated",
-				Detail: fmt.Sprintf("stopped after %d pages (%d rows); more exist", MaxPages, len(allItems)),
-				Hint:   "narrow the query with filters; --max-results does not raise the page cap",
-			}
+			return mergeItems(allItems), true, truncatedError(len(allItems))
 		}
 		u = resp.Links.Next
 	}
@@ -178,10 +174,71 @@ func (c *Client) Patch(ctx context.Context, path string, body any) (*JSONAPIResp
 	return c.doJSON(ctx, http.MethodPatch, u, body, false)
 }
 
+// AggregateAll posts a metric-aggregates query and follows links.next, which
+// takes the same body again. It returns the first response with the rows of
+// every page in data.attributes.data, and whether more rows exist beyond
+// maxResults (0 = no cap). When MaxPages is hit, the rows fetched so far come
+// with a "truncated" APIError, as in GetAllMore.
+func (c *Client) AggregateAll(ctx context.Context, body any, maxResults int) (*JSONAPIResponse, bool, error) {
+	u := c.buildURL("metric-aggregates", nil)
+	var first *JSONAPIResponse
+	var rows []json.RawMessage
+	for page := 1; ; page++ {
+		resp, err := c.doJSON(ctx, http.MethodPost, u, body, true)
+		if err != nil {
+			return nil, false, err
+		}
+		items, err := aggregateRows(resp.Data)
+		if err != nil {
+			return nil, false, err
+		}
+		rows = append(rows, items...)
+		if first == nil {
+			first = resp
+		}
+		next := ""
+		if resp.Links != nil {
+			next = resp.Links.Next
+		}
+		if maxResults > 0 && len(rows) >= maxResults {
+			more := len(rows) > maxResults || next != ""
+			merged, err := withAggregateRows(first, rows[:maxResults])
+			return merged, more, err
+		}
+		if next == "" {
+			merged, err := withAggregateRows(first, rows)
+			return merged, false, err
+		}
+		if page == MaxPages {
+			merged, err := withAggregateRows(first, rows)
+			if err != nil {
+				return nil, false, err
+			}
+			return merged, true, truncatedError(len(rows))
+		}
+		u = next
+	}
+}
+
+func truncatedError(rows int) *APIError {
+	return &APIError{
+		Kind:   "truncated",
+		Detail: fmt.Sprintf("stopped after %d pages (%d rows); more exist", MaxPages, rows),
+		Hint:   "narrow the query with filters; --max-results does not raise the page cap",
+	}
+}
+
 // Delete performs a DELETE request.
 func (c *Client) Delete(ctx context.Context, path string) error {
 	u := c.buildURL(path, nil)
 	_, err := c.doRequest(ctx, http.MethodDelete, u, nil, false)
+	return err
+}
+
+// DeleteWithBody performs a DELETE request with a JSON body. The relationship
+// endpoints need it: the body names the resources to unlink.
+func (c *Client) DeleteWithBody(ctx context.Context, path string, body any) error {
+	_, err := c.doJSON(ctx, http.MethodDelete, c.buildURL(path, nil), body, false)
 	return err
 }
 
@@ -274,17 +331,19 @@ func (c *Client) doRequest(ctx context.Context, method, rawURL string, body io.R
 		fmt.Fprintf(os.Stderr, "< %d %s (%s, %s)\n", resp.StatusCode, http.StatusText(resp.StatusCode), elapsed.Round(time.Millisecond), humanBytes(len(respBody)))
 	}
 
-	// Handle DELETE with no content
-	if resp.StatusCode == http.StatusNoContent {
-		return &JSONAPIResponse{}, nil
-	}
-
 	// Handle error responses
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if c.verbose {
 			fmt.Fprintf(os.Stderr, "< Body: %s\n", redact.Body(respBody))
 		}
 		return nil, c.parseError(respBody, resp.StatusCode)
+	}
+
+	// Klaviyo answers an accepted write with no body: 204, or 202 for events
+	// and bulk jobs. A read that comes back empty is still an error.
+	if resp.StatusCode == http.StatusNoContent ||
+		(isWrite(method, readOnly) && len(bytes.TrimSpace(respBody)) == 0) {
+		return &JSONAPIResponse{}, nil
 	}
 
 	var apiResp JSONAPIResponse
@@ -298,7 +357,7 @@ func (c *Client) setHeaders(req *http.Request) {
 	req.Header.Set("Authorization", "Klaviyo-API-Key "+c.apiKey)
 	req.Header.Set("Revision", c.revision)
 	req.Header.Set("Accept", ContentType)
-	if req.Method == http.MethodPost || req.Method == http.MethodPatch {
+	if req.Body != nil {
 		req.Header.Set("Content-Type", ContentType)
 	}
 }

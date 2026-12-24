@@ -99,3 +99,11 @@ func jsonapiRelationship(resourceType, id string) map[string]any {
 		},
 	}
 }
+
+// resourceRefs is the body of the relationship endpoints: a list with the one
+// resource to link or unlink.
+func resourceRefs(resourceType, id string) map[string]any {
+	return map[string]any{
+		"data": []map[string]any{{"type": resourceType, "id": id}},
+	}
+}

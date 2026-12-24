@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"fmt"
 )
 
 // Resource represents a JSON:API resource object.
@@ -135,8 +136,50 @@ func FlattenRaw(data json.RawMessage, raw bool) json.RawMessage {
 	return data
 }
 
+// aggregateRows returns data.attributes.data of a metric-aggregates response.
+func aggregateRows(data json.RawMessage) ([]json.RawMessage, error) {
+	var resource struct {
+		Attributes struct {
+			Data []json.RawMessage `json:"data"`
+		} `json:"attributes"`
+	}
+	if err := json.Unmarshal(data, &resource); err != nil {
+		return nil, fmt.Errorf("unexpected metric-aggregates response: %w", err)
+	}
+	return resource.Attributes.Data, nil
+}
+
+// withAggregateRows returns resp with data.attributes.data replaced by rows and
+// every other field kept.
+func withAggregateRows(resp *JSONAPIResponse, rows []json.RawMessage) (*JSONAPIResponse, error) {
+	var resource, attrs map[string]json.RawMessage
+	if err := json.Unmarshal(resp.Data, &resource); err != nil {
+		return nil, fmt.Errorf("unexpected metric-aggregates response: %w", err)
+	}
+	if raw, ok := resource["attributes"]; ok {
+		if err := json.Unmarshal(raw, &attrs); err != nil {
+			return nil, fmt.Errorf("unexpected metric-aggregates response: %w", err)
+		}
+	}
+	if attrs == nil {
+		return resp, nil
+	}
+	attrs["data"] = mergeItems(rows)
+	var err error
+	if resource["attributes"], err = json.Marshal(attrs); err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(resource)
+	if err != nil {
+		return nil, err
+	}
+	return &JSONAPIResponse{Data: data}, nil
+}
+
 // FlattenAggregates handles the special response format from /api/metric-aggregates/.
-// The response has data.attributes.data[] with measurement results.
+// The response has data.attributes.data[] with measurement results, and
+// data.attributes.dates[] with the start of each interval. Every row gets the
+// dates, so that dates[i] belongs to measurements.<name>[i].
 func FlattenAggregates(resp *JSONAPIResponse) json.RawMessage {
 	if resp == nil || resp.Data == nil {
 		return json.RawMessage("null")
@@ -144,24 +187,28 @@ func FlattenAggregates(resp *JSONAPIResponse) json.RawMessage {
 
 	var resource struct {
 		Attributes struct {
-			Data []json.RawMessage `json:"data"`
+			Dates json.RawMessage              `json:"dates"`
+			Data  []map[string]json.RawMessage `json:"data"`
 		} `json:"attributes"`
 	}
 	if err := json.Unmarshal(resp.Data, &resource); err != nil {
 		return resp.Data
 	}
 
-	if len(resource.Attributes.Data) == 0 {
+	rows := resource.Attributes.Data
+	if len(rows) == 0 {
 		return json.RawMessage("[]")
 	}
-
-	result := []byte("[")
-	for i, item := range resource.Attributes.Data {
-		if i > 0 {
-			result = append(result, ',')
+	if resource.Attributes.Dates != nil {
+		for _, row := range rows {
+			if row != nil {
+				row["dates"] = resource.Attributes.Dates
+			}
 		}
-		result = append(result, item...)
 	}
-	result = append(result, ']')
+	result, err := json.Marshal(rows)
+	if err != nil {
+		return resp.Data
+	}
 	return result
 }

@@ -64,6 +64,9 @@ Resolution order: `--api-key` flag > `KLAVIYO_API_KEY` env > `KV_API_KEY` env > 
 - `metrics aggregates` **requires** `--start` and `--end`
 - `webhooks` endpoints require Klaviyo Advanced KDP plan (403 without it)
 - Pagination is automatic, capped at 50 pages: if more pages exist the rows fetched are printed, a warning goes to stderr and the exit code is 1 (kind `truncated`) — narrow with filters. Use `--max-results N` to cap or `--no-paginate` for first page only
+- When a cap (`--max-results`, or the 100-row CLAUDECODE default) leaves rows out, a note goes to stderr
+- Klaviyo accepts some writes with an empty 202 (events, bulk jobs, privacy): kv prints `null` and exits 0
+- A `config.toml` that cannot be parsed is an error for every `config` command; `config add` never overwrites it
 - Rate limits (429) are auto-retried with `Retry-After` header, up to 3 retries
 
 ## Command Reference
@@ -117,8 +120,8 @@ kv flows report <ID> --conversion-metric-id <METRIC_ID> \
 ### segments
 
 ```bash
-kv segments list
-# Output: [{id, type, name, created, updated, is_active}]
+kv segments list [--full]
+# Output: [{id, type, name, created, updated, is_active}]; definition only with --full (or segments get)
 
 kv segments get <ID>
 kv segments create --name "Name" [--definition '<json>']
@@ -144,7 +147,9 @@ kv metrics aggregates <METRIC_ID> \
   [--by '$flow,$campaign'] \
   [--filter 'equals(field,"value")'] \
   [--timezone UTC]
-# Output: [{dimensions: [...], measurements: {count: [N, N, ...]}}]
+# Output: [{dimensions: [...], dates: [ISO, ISO, ...], measurements: {count: [N, N, ...]}}]
+# dates[i] belongs to measurements.<name>[i]; every page of groups is read, --max-results caps the groups
+# Many groups: --raw prints the dates once (attributes.dates, rows in attributes.data) and is much smaller
 ```
 
 ### events
@@ -221,7 +226,8 @@ kv tags remove <TAG_ID> --resource-type campaign --resource-id <ID>
 ### templates
 
 ```bash
-kv templates list
+kv templates list [--full]
+# Output: [{id, type, name, editor_type, created, updated}]; html, text and amp only with --full (or templates get)
 kv templates get <ID>
 kv templates create --name "Name" [--html '<html>' | --html @file.html] [--editor-type CODE]
 kv templates update <ID> [--name "Name"] [--html '<html>' | --html @file.html]

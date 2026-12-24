@@ -183,11 +183,7 @@ var listsAddMemberCmd = &cobra.Command{
 			return fmt.Errorf("--profile is required")
 		}
 
-		body := map[string]any{
-			"data": []map[string]any{
-				{"type": "profile", "id": profileID},
-			},
-		}
+		body := resourceRefs("profile", profileID)
 
 		path := fmt.Sprintf("lists/%s/relationships/profiles", args[0])
 		_, err = c.Post(ctx, path, body)
@@ -219,7 +215,7 @@ var listsRemoveMemberCmd = &cobra.Command{
 		if handled, err := gate(cmd, fmt.Sprintf("remove profile %s from list %s", profileID, args[0])); handled {
 			return err
 		}
-		err = c.Delete(ctx, path)
+		err = c.DeleteWithBody(ctx, path, resourceRefs("profile", profileID))
 		if err != nil {
 			return err
 		}

@@ -66,7 +66,7 @@ revision = "2026-10-15"
 | `--json` | false | Force JSON output (auto-enabled when piped) |
 | `--jq` | — | gjson path filter (implies `--json`) |
 | `--revision` | `2026-10-15` | API revision header |
-| `--max-results` | 0 | Cap results (0 = no cap, up to 50 pages; exits 1 with a warning if more pages exist) |
+| `--max-results` | 0 | Cap results (0 = no cap, up to 50 pages; exits 1 with a warning if more pages exist). A cap that leaves rows out is noted on stderr |
 | `--no-paginate` | false | First page only |
 | `--raw` | false | Output raw JSON:API (no flattening) |
 | `--verbose` | false | Request details to stderr |
@@ -162,7 +162,7 @@ kv flows report <ID> --conversion-metric-id <METRIC_ID> [--timeframe last_30_day
 ### segments
 
 ```bash
-kv segments list
+kv segments list [--full]                 # without --full, definition is left out
 kv segments get <ID>
 kv segments create --name "Name" [--definition '<json>']
 kv segments update <ID> [--name "Name"] [--definition '<json>']
@@ -183,6 +183,8 @@ kv metrics aggregates <ID> \
   [--filter 'equals(some_field,"value")'] \
   [--timezone UTC]
 ```
+
+Prints one row per group: `{dimensions, dates, measurements}`. `dates` holds the start of each interval, so `dates[i]` belongs to `measurements.count[i]`. All pages of groups are read; `--max-results` caps the number of groups. As every row repeats `dates`, output with many groups and intervals is large: `--raw` prints the dates once, in `attributes.dates`, with the rows in `attributes.data`.
 
 ### events
 
@@ -249,7 +251,7 @@ kv tags remove <TAG_ID> --resource-type campaign --resource-id <ID>
 ### templates
 
 ```bash
-kv templates list
+kv templates list [--full]                # without --full, html, text and amp are left out
 kv templates get <ID>
 kv templates create --name "Name" [--html '<html>' | --html @file.html] [--editor-type CODE]
 kv templates update <ID> [--name "Name"] [--html '<html>' | --html @file.html]

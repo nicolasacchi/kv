@@ -2,6 +2,7 @@ package commands
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
@@ -38,6 +39,9 @@ var configAddCmd = &cobra.Command{
 			return fmt.Errorf("--api-key is required")
 		}
 		if dryRunFlag {
+			if err := config.CheckWritable(); err != nil {
+				return err
+			}
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "--dry-run: would add project %q to the config file, no changes made\n", name)
 			return nil
 		}
@@ -79,9 +83,11 @@ var configListCmd = &cobra.Command{
 	Short: "List all configured projects",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg, err := config.ListProjects()
+		if errors.Is(err, os.ErrNotExist) {
+			return printData("config.list", []byte("[]"))
+		}
 		if err != nil {
-			data, _ := json.Marshal([]any{})
-			return printData("config.list", data)
+			return err
 		}
 
 		var rows []map[string]any
@@ -132,8 +138,11 @@ var configCurrentCmd = &cobra.Command{
 	Short: "Show the currently active project and resolved API key",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg, err := config.ListProjects()
-		if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("no config file found")
+		}
+		if err != nil {
+			return err
 		}
 
 		var name string
