@@ -148,6 +148,9 @@ var configCurrentCmd = &cobra.Command{
 		var name string
 		var source string
 		if projectFlag != "" {
+			if err := config.CheckProjectExists(projectFlag); err != nil {
+				return err
+			}
 			name = projectFlag
 			source = "flag"
 		} else if cfg.DefaultProject != "" {
@@ -165,7 +168,7 @@ var configCurrentCmd = &cobra.Command{
 
 func init() {
 	configAddCmd.Flags().StringVar(&configAddKey, "api-key", "", "Klaviyo API key (required)")
-	configAddCmd.Flags().StringVar(&configAddRevision, "revision", "", "API revision for this project")
+	configAddCmd.Flags().StringVar(&configAddRevision, "revision", "", "API revision for this project (when omitted, an existing project keeps its own)")
 
 	configCmd.AddCommand(configAddCmd)
 	configCmd.AddCommand(configRemoveCmd)

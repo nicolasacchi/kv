@@ -16,7 +16,7 @@ kv config use production
 kv campaigns list --api-key pk_your_private_key
 ```
 
-Resolution order: `--api-key` flag > `KLAVIYO_API_KEY` env > `KV_API_KEY` env > `~/.config/kv/config.toml`
+Resolution order: `--api-key` flag > `KLAVIYO_API_KEY` env > `KV_API_KEY` env > `~/.config/kv/config.toml`. An unknown `--project` always fails; a known one overridden by an env key warns on stderr
 
 ## Output Contract
 
