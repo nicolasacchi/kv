@@ -20,10 +20,10 @@ Examples:
   kv catalog items get <ID>
   kv catalog items create --payload item.json
   kv catalog items update --payload item.json
-  kv catalog items delete <ID>
+  kv catalog items delete <ID> --yes
   kv catalog variants list <ITEM_ID>
   kv catalog variants create --payload variant.json
-  kv catalog variants delete <ID>`,
+  kv catalog variants delete <ID> --yes`,
 }
 
 // Items subcommand group

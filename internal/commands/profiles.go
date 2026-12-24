@@ -20,7 +20,7 @@ Examples:
   kv profiles list --email user@example.com
   kv profiles get <ID>
   kv profiles create --email user@example.com --first-name Jane
-  kv profiles suppress <ID>`,
+  kv profiles suppress <ID> --yes`,
 }
 
 var profilesListCmd = &cobra.Command{
