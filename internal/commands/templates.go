@@ -37,7 +37,7 @@ var templatesListCmd = &cobra.Command{
 			if err != nil {
 				return err
 			}
-			return printData("templates.list", client.FlattenResponse(resp, rawFlag))
+			return printData("templates.list", flattenList("templates.list", resp.Data))
 		}
 
 		return printList("templates.list", c, ctx, "templates", nil)
@@ -239,6 +239,8 @@ var templatesDeleteCmd = &cobra.Command{
 }
 
 func init() {
+	addFullFlag(templatesListCmd, "templates.list")
+
 	templatesCreateCmd.Flags().String("name", "", "Template name (required)")
 	templatesCreateCmd.Flags().String("html", "", "HTML content or @filepath to read from file")
 	templatesCreateCmd.Flags().String("editor-type", "", "Editor type (CODE or DRAG_AND_DROP)")

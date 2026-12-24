@@ -2,11 +2,14 @@ package commands
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 
+	"github.com/nicolasacchi/clicore/cobrahelp"
 	cliout "github.com/nicolasacchi/clicore/output"
 	"github.com/nicolasacchi/kv/internal/client"
 	"github.com/nicolasacchi/kv/internal/config"
@@ -25,6 +28,7 @@ var (
 	verboseFlag    bool
 	maxResultsFlag int
 	noPaginateFlag bool
+	fullFlag       bool
 )
 
 var rootCmd = &cobra.Command{
@@ -48,7 +52,7 @@ func SetVersion(v string) {
 }
 
 func Execute() error {
-	return rootCmd.Execute()
+	return cobrahelp.Execute(rootCmd)
 }
 
 // apiBaseURL overrides the Klaviyo base URL (tests only; empty = production).
@@ -78,21 +82,82 @@ func isJSONMode() bool {
 func printList(command string, c *client.Client, ctx context.Context, path string, params url.Values) error {
 	limit := cliout.ResolveLimit(maxResultsFlag)
 	data, more, err := c.GetAllMore(ctx, path, params, limit)
-	if err == nil && more && maxResultsFlag == 0 {
-		// Implicit agent cap (CLAUDECODE): say so, as clicore's own note can no
-		// longer fire once the cap is applied at fetch time.
-		fmt.Fprintf(os.Stderr, "note: output capped to %d rows (CLAUDECODE); more exist, pass --max-results N\n", limit)
+	if err == nil && more {
+		noteCapped()
 	}
 	if err != nil {
-		var apiErr *client.APIError
-		if errors.As(err, &apiErr) && apiErr.Kind == "truncated" {
-			if perr := printData(command, client.FlattenRaw(data, rawFlag)); perr != nil {
+		if isTruncated(err) {
+			if perr := printData(command, flattenList(command, data)); perr != nil {
 				return perr
 			}
 		}
 		return err
 	}
-	return printData(command, client.FlattenRaw(data, rawFlag))
+	return printData(command, flattenList(command, data))
+}
+
+// noteCapped says on stderr that the cap applied at fetch time left rows out;
+// clicore's own note cannot fire then, as it only sees the rows fetched.
+func noteCapped() {
+	limit := cliout.ResolveLimit(maxResultsFlag)
+	if maxResultsFlag > 0 {
+		fmt.Fprintf(os.Stderr, "note: output capped to %d rows (--max-results); more exist, raise it to get them\n", limit)
+		return
+	}
+	fmt.Fprintf(os.Stderr, "note: output capped to %d rows (CLAUDECODE); more exist, pass --max-results N\n", limit)
+}
+
+func isTruncated(err error) bool {
+	var apiErr *client.APIError
+	return errors.As(err, &apiErr) && apiErr.Kind == "truncated"
+}
+
+// bulkyFields are left out of these lists unless --full or --raw is given: they
+// hold whole documents, and one list would print megabytes. The "get" commands
+// keep them.
+var bulkyFields = map[string][]string{
+	"templates.list": {"html", "text", "amp"},
+	"segments.list":  {"definition"},
+}
+
+// flattenList flattens the rows of a list endpoint and leaves out the bulky
+// fields of the command, naming on stderr the ones that were there.
+func flattenList(command string, data json.RawMessage) json.RawMessage {
+	flat := client.FlattenRaw(data, rawFlag)
+	fields := bulkyFields[command]
+	var rows []map[string]json.RawMessage
+	if rawFlag || fullFlag || len(fields) == 0 || json.Unmarshal(flat, &rows) != nil {
+		return flat
+	}
+	var omitted []string
+	for _, f := range fields {
+		found := false
+		for _, row := range rows {
+			if _, ok := row[f]; ok {
+				found = true
+				delete(row, f)
+			}
+		}
+		if found {
+			omitted = append(omitted, f)
+		}
+	}
+	if len(omitted) == 0 {
+		return flat
+	}
+	short, err := json.Marshal(rows)
+	if err != nil {
+		return flat
+	}
+	if isJSONMode() {
+		fmt.Fprintf(os.Stderr, "note: fields left out of the list: %s; pass --full to keep them\n", strings.Join(omitted, ", "))
+	}
+	return short
+}
+
+// addFullFlag registers --full on a list command that leaves out bulky fields.
+func addFullFlag(cmd *cobra.Command, command string) {
+	cmd.Flags().BoolVar(&fullFlag, "full", false, "Keep the large fields in the list ("+strings.Join(bulkyFields[command], ", ")+")")
 }
 
 func printData(command string, data []byte) error {

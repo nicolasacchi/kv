@@ -37,7 +37,7 @@ var segmentsListCmd = &cobra.Command{
 			if err != nil {
 				return err
 			}
-			return printData("segments.list", client.FlattenResponse(resp, rawFlag))
+			return printData("segments.list", flattenList("segments.list", resp.Data))
 		}
 
 		return printList("segments.list", c, ctx, "segments", nil)
@@ -217,6 +217,8 @@ Use 'kv metrics list' to find metric IDs.`,
 }
 
 func init() {
+	addFullFlag(segmentsListCmd, "segments.list")
+
 	segmentsReportCmd.Flags().StringVar(&segmentReportTimeframe, "timeframe", "", "Predefined timeframe")
 	segmentsReportCmd.Flags().StringVar(&segmentReportStart, "start", "", "Custom range start (ISO 8601)")
 	segmentsReportCmd.Flags().StringVar(&segmentReportEnd, "end", "", "Custom range end (ISO 8601)")

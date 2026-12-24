@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -34,7 +35,7 @@ func loadConfigFile() (*Config, error) {
 	}
 	var cfg Config
 	if _, err := toml.DecodeFile(path, &cfg); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read config %s: %w", path, cliconfig.SafeParseError(err))
 	}
 	return &cfg, nil
 }
@@ -79,6 +80,9 @@ func LoadAPIKey(flagValue, projectFlag string) (string, error) {
 		return v, nil
 	}
 	cfg, err := loadConfigFile()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
 	if err == nil {
 		if p := resolveProject(cfg, projectFlag); p != nil && p.APIKey != "" {
 			return p.APIKey, nil
@@ -101,10 +105,28 @@ func LoadRevision(flagValue, projectFlag string) string {
 	return ""
 }
 
-func AddProject(name, apiKey, revision string) error {
+// loadOrEmpty loads the config file, or starts an empty config when there is no
+// file yet. Any other error is returned: saving over a file that cannot be read
+// would erase the credentials in it.
+func loadOrEmpty() (*Config, error) {
 	cfg, err := loadConfigFile()
+	if errors.Is(err, os.ErrNotExist) {
+		return &Config{}, nil
+	}
+	return cfg, err
+}
+
+// CheckWritable returns the error AddProject would return for a config file
+// that cannot be read, without writing anything.
+func CheckWritable() error {
+	_, err := loadOrEmpty()
+	return err
+}
+
+func AddProject(name, apiKey, revision string) error {
+	cfg, err := loadOrEmpty()
 	if err != nil {
-		cfg = &Config{}
+		return err
 	}
 	if cfg.Projects == nil {
 		cfg.Projects = make(map[string]*Project)
@@ -125,7 +147,10 @@ func AddProject(name, apiKey, revision string) error {
 func loadExistingProject(name string) (*Config, error) {
 	cfg, err := loadConfigFile()
 	if err != nil {
-		return nil, fmt.Errorf("no config file found")
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("no config file found")
+		}
+		return nil, err
 	}
 	if _, ok := cfg.Projects[name]; !ok {
 		return nil, fmt.Errorf("project %q not found", name)
@@ -168,6 +193,8 @@ func SetDefaultProject(name string) error {
 	return saveConfigFile(cfg)
 }
 
+// ListProjects returns the saved config. The error is os.ErrNotExist when there
+// is no file yet.
 func ListProjects() (*Config, error) {
 	return loadConfigFile()
 }
