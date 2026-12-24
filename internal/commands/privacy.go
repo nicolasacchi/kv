@@ -15,7 +15,7 @@ var privacyCmd = &cobra.Command{
 	Long: `Request profile deletions and check deletion status.
 
 Examples:
-  kv privacy request-deletion --email user@example.com
+  kv privacy request-deletion --email user@example.com --yes
   kv privacy status <REQUEST_ID>`,
 }
 

@@ -19,7 +19,7 @@ Examples:
   kv webhooks list
   kv webhooks get <ID>
   kv webhooks create --url https://example.com/hook --events placed_order,ordered_product
-  kv webhooks delete <ID>`,
+  kv webhooks delete <ID> --yes`,
 }
 
 var webhooksListCmd = &cobra.Command{
