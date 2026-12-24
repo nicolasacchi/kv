@@ -44,6 +44,8 @@ API key resolution order (first non-empty wins):
 3. `KV_API_KEY` env var
 4. `~/.config/kv/config.toml` — project from `--project` flag, then `default_project`
 
+A `--project` that is not in the config file is an error, even when an environment key is set. When an environment key overrides the key of the `--project` you gave, a warning on stderr says so.
+
 ### Multi-project config
 
 ```toml

@@ -68,25 +68,60 @@ func resolveProject(cfg *Config, projectFlag string) *Project {
 	return nil
 }
 
-// LoadAPIKey resolves the API key from flag > env > config file.
+// projectFor returns the project to read settings from, nil when there is none.
+// A --project that is not in the file is an error: going on with the key of the
+// environment would use another account without a word.
+func projectFor(projectFlag string) (*Project, error) {
+	cfg, err := loadConfigFile()
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if projectFlag != "" {
+			return nil, fmt.Errorf("project %q not found: there is no config file", projectFlag)
+		}
+		return nil, nil
+	}
+	p := resolveProject(cfg, projectFlag)
+	if p == nil && projectFlag != "" {
+		return nil, fmt.Errorf("project %q not found in the config file ('kv config list' shows the names)", projectFlag)
+	}
+	return p, nil
+}
+
+// envAPIKey returns the first API key set in the environment and its variable.
+func envAPIKey() (name, key string) {
+	for _, name := range []string{"KLAVIYO_API_KEY", "KV_API_KEY"} {
+		if v := os.Getenv(name); v != "" {
+			return name, v
+		}
+	}
+	return "", ""
+}
+
+// LoadAPIKey resolves the API key from flag > env > config file. A --project
+// that does not exist is refused whatever the source of the key; when a key of
+// the environment overrides the one of the given project, stderr says so.
 func LoadAPIKey(flagValue, projectFlag string) (string, error) {
+	var p *Project
+	envName, envKey := envAPIKey()
+	if projectFlag != "" || (flagValue == "" && envKey == "") {
+		var err error
+		if p, err = projectFor(projectFlag); err != nil {
+			return "", err
+		}
+	}
 	if flagValue != "" {
 		return flagValue, nil
 	}
-	if v := os.Getenv("KLAVIYO_API_KEY"); v != "" {
-		return v, nil
-	}
-	if v := os.Getenv("KV_API_KEY"); v != "" {
-		return v, nil
-	}
-	cfg, err := loadConfigFile()
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-	if err == nil {
-		if p := resolveProject(cfg, projectFlag); p != nil && p.APIKey != "" {
-			return p.APIKey, nil
+	if envKey != "" {
+		if projectFlag != "" && p.APIKey != envKey {
+			fmt.Fprintf(os.Stderr, "warning: %s is set and wins over --project %s: the key of the environment is used; unset it to use the project\n", envName, projectFlag)
 		}
+		return envKey, nil
+	}
+	if p != nil && p.APIKey != "" {
+		return p.APIKey, nil
 	}
 	return "", fmt.Errorf("API key required: use --api-key flag, KLAVIYO_API_KEY env var, or run 'kv config add'")
 }
@@ -123,6 +158,8 @@ func CheckWritable() error {
 	return err
 }
 
+// AddProject creates or updates a project. An empty revision keeps the stored
+// one, so that a new key does not erase it.
 func AddProject(name, apiKey, revision string) error {
 	cfg, err := loadOrEmpty()
 	if err != nil {
@@ -131,9 +168,14 @@ func AddProject(name, apiKey, revision string) error {
 	if cfg.Projects == nil {
 		cfg.Projects = make(map[string]*Project)
 	}
-	cfg.Projects[name] = &Project{
-		APIKey:   apiKey,
-		Revision: revision,
+	p := cfg.Projects[name]
+	if p == nil {
+		p = &Project{}
+		cfg.Projects[name] = p
+	}
+	p.APIKey = apiKey
+	if revision != "" {
+		p.Revision = revision
 	}
 	if cfg.DefaultProject == "" {
 		cfg.DefaultProject = name
