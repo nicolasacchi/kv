@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 
 	"github.com/nicolasacchi/kv/internal/client"
 	"github.com/spf13/cobra"
@@ -175,9 +176,13 @@ var profilesUpdateCmd = &cobra.Command{
 }
 
 var profilesSuppressCmd = &cobra.Command{
-	Use:   "suppress <id>",
-	Short: "Suppress a profile (GDPR/unsubscribe)",
-	Args:  cobra.ExactArgs(1),
+	Use:   "suppress <id|email>",
+	Short: "Suppress a profile from email marketing",
+	Long: `Suppress a profile from email marketing.
+
+The API suppresses e-mail addresses, not profile IDs: with an ID, kv first reads
+the address of the profile (also with --dry-run) and fails if there is none.`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := context.Background()
 		c, err := getClient(cmd)
@@ -185,22 +190,27 @@ var profilesSuppressCmd = &cobra.Command{
 			return err
 		}
 
-		body := map[string]any{
-			"data": map[string]any{
-				"type": "profile-suppression-bulk-create-job",
-				"attributes": map[string]any{
-					"profiles": map[string]any{
-						"data": []map[string]any{
-							{"type": "profile", "id": args[0]},
-						},
-					},
-				},
-			},
+		email, action := args[0], "suppress the profile with the given e-mail address"
+		isID := !strings.Contains(args[0], "@")
+		if isID {
+			action = fmt.Sprintf("suppress profile %s", args[0])
 		}
-
-		if handled, err := gate(cmd, fmt.Sprintf("suppress profile %s", args[0])); handled {
+		if handled, err := gate(cmd, action); handled {
 			return err
 		}
+		if isID {
+			if email, err = profileEmail(ctx, c, args[0]); err != nil {
+				return err
+			}
+		}
+
+		body := jsonapiBody("profile-suppression-bulk-create-job", map[string]any{
+			"profiles": map[string]any{
+				"data": []map[string]any{
+					{"type": "profile", "attributes": map[string]any{"email": email}},
+				},
+			},
+		})
 		resp, err := c.Post(ctx, "profile-suppression-bulk-create-jobs", body)
 		if err != nil {
 			return err
@@ -210,10 +220,32 @@ var profilesSuppressCmd = &cobra.Command{
 	},
 }
 
+// profileEmail reads the e-mail address of a profile.
+func profileEmail(ctx context.Context, c *client.Client, id string) (string, error) {
+	resp, err := c.Get(ctx, "profiles/"+url.PathEscape(id), nil)
+	if err != nil {
+		return "", err
+	}
+	var p struct {
+		Attributes struct {
+			Email string `json:"email"`
+		} `json:"attributes"`
+	}
+	if err := json.Unmarshal(resp.Data, &p); err != nil {
+		return "", fmt.Errorf("unexpected response format: %w", err)
+	}
+	if p.Attributes.Email == "" {
+		return "", usageError("profile %s has no e-mail address: the API can only suppress an address", id)
+	}
+	return p.Attributes.Email, nil
+}
+
 var profilesMergeCmd = &cobra.Command{
 	Use:   "merge",
 	Short: "Merge two profiles",
-	Long:  `Merge two profiles into one. WARNING: This operation cannot be undone.`,
+	Long: `Merge the source profile into the destination profile.
+
+WARNING: the source profile is deleted. This operation cannot be undone.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := context.Background()
 		c, err := getClient(cmd)
@@ -227,16 +259,18 @@ var profilesMergeCmd = &cobra.Command{
 			return fmt.Errorf("both --source and --destination profile IDs are required")
 		}
 
-		fmt.Fprintf(os.Stderr, "WARNING: Merging profile %s into %s. This cannot be undone.\n", source, destination)
+		if source == destination {
+			return usageError("--source and --destination are the same profile")
+		}
 
 		body := map[string]any{
 			"data": map[string]any{
 				"type": "profile-merge",
+				"id":   destination,
 				"relationships": map[string]any{
 					"profiles": map[string]any{
 						"data": []map[string]any{
 							{"type": "profile", "id": source},
-							{"type": "profile", "id": destination},
 						},
 					},
 				},
@@ -245,6 +279,9 @@ var profilesMergeCmd = &cobra.Command{
 
 		if handled, err := gate(cmd, fmt.Sprintf("merge profile %s into %s (cannot be undone)", source, destination)); handled {
 			return err
+		}
+		if !dryRunFlag {
+			fmt.Fprintf(os.Stderr, "WARNING: Merging profile %s into %s. This cannot be undone.\n", source, destination)
 		}
 		resp, err := c.Post(ctx, "profile-merge", body)
 		if err != nil {
@@ -270,7 +307,7 @@ func init() {
 	profilesUpdateCmd.Flags().String("phone", "", "Phone number")
 	profilesUpdateCmd.Flags().String("properties", "", "Custom properties as JSON string")
 
-	profilesMergeCmd.Flags().String("source", "", "Source profile ID to merge from (required)")
+	profilesMergeCmd.Flags().String("source", "", "Source profile ID to merge from, deleted by the merge (required)")
 	profilesMergeCmd.Flags().String("destination", "", "Destination profile ID to merge into (required)")
 
 	profilesCmd.AddCommand(profilesListCmd, profilesGetCmd, profilesCreateCmd, profilesUpdateCmd, profilesSuppressCmd, profilesMergeCmd)

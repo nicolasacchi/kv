@@ -117,6 +117,16 @@ var campaignsGetCmd = &cobra.Command{
 var campaignsCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a new campaign",
+	Long: `Create a draft campaign with one audience and no message; add the messages in
+the Klaviyo UI. Needs revision 2026-10-15 or later.
+
+Klaviyo documents at least one audience as required, so kv always sends one.
+--include and --exclude fill it with list or segment IDs, comma-separated;
+without them the audience is empty.
+
+Examples:
+  kv campaigns create --name "Spring sale"
+  kv campaigns create --name "Spring sale" --include <LIST_ID>,<SEGMENT_ID> --exclude <SEGMENT_ID>`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := context.Background()
 		c, err := getClient(cmd)
@@ -125,28 +135,34 @@ var campaignsCreateCmd = &cobra.Command{
 		}
 
 		name, _ := cmd.Flags().GetString("name")
-		channel, _ := cmd.Flags().GetString("channel")
 		if name == "" {
 			return fmt.Errorf("--name is required")
 		}
-
-		attrs := map[string]any{
-			"name": name,
+		if !campaignOmnichannel() {
+			return usageError("campaigns create needs revision 2026-10-15 or later: older revisions do not create a campaign without messages, which kv cannot send")
 		}
-		// Omnichannel model (2026-10-15): a campaign has no channel; each
-		// message carries its own. Legacy revisions still need it.
-		if campaignOmnichannel() {
-			if cmd.Flags().Changed("channel") {
-				fmt.Fprintln(os.Stderr, "WARNING: --channel is ignored; campaigns are omnichannel since revision 2026-10-15 (channel is set per message).")
-			}
-		} else {
-			if channel == "" {
-				channel = "email"
-			}
-			attrs["channel"] = channel
+		if cmd.Flags().Changed("channel") {
+			return usageError("--channel is not supported: since revision 2026-10-15 a campaign has no channel, each message has its own")
 		}
 
-		body := jsonapiBody("campaign", attrs)
+		// temporary_id is required: messages in the same request would refer to it.
+		audience := map[string]any{"temporary_id": "audience-1"}
+		for flag, field := range map[string]string{"include": "included", "exclude": "excluded"} {
+			if !cmd.Flags().Changed(flag) {
+				continue
+			}
+			value, _ := cmd.Flags().GetString(flag)
+			ids := splitList(value)
+			if len(ids) == 0 {
+				return usageError("--%s is empty: give list or segment IDs, or leave it out", flag)
+			}
+			audience[field] = ids
+		}
+
+		body := jsonapiBody("campaign", map[string]any{
+			"definition": map[string]any{"name": name},
+			"audiences":  []map[string]any{audience},
+		})
 		resp, err := c.Post(ctx, "campaigns", body)
 		if err != nil {
 			return err
@@ -159,7 +175,12 @@ var campaignsCreateCmd = &cobra.Command{
 var campaignsPutCmd = &cobra.Command{
 	Use:   "put <file>",
 	Short: "Update a campaign from a JSON file",
-	Args:  cobra.ExactArgs(1),
+	Long: `Update a campaign from a JSON file, sent as it is.
+
+With the default revision the changes go in attributes.definition:
+  {"data": {"type": "campaign", "id": "<ID>",
+            "attributes": {"definition": {"name": "New name"}}}}`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := context.Background()
 		c, err := getClient(cmd)
@@ -207,16 +228,16 @@ var campaignsCloneCmd = &cobra.Command{
 			return err
 		}
 
-		attrs := map[string]any{
-			"campaign_id": args[0],
+		attrs := map[string]any{}
+		if name, _ := cmd.Flags().GetString("name"); name != "" {
+			if campaignOmnichannel() {
+				attrs["name"] = name
+			} else {
+				attrs["new_name"] = name
+			}
 		}
 
-		name, _ := cmd.Flags().GetString("name")
-		if name != "" {
-			attrs["name"] = name
-		}
-
-		body := jsonapiBody("campaign-clone", attrs)
+		body := jsonapiBodyWithID("campaign", args[0], attrs)
 		resp, err := c.Post(ctx, "campaign-clone", body)
 		if err != nil {
 			return err
@@ -229,53 +250,41 @@ var campaignsCloneCmd = &cobra.Command{
 var campaignsSendCmd = &cobra.Command{
 	Use:   "send <id>",
 	Short: "Send a campaign",
-	Long:  `Send a campaign immediately or schedule it for later. WARNING: This sends real emails to recipients.`,
-	Args:  cobra.ExactArgs(1),
+	Long: `Send a campaign immediately. WARNING: This sends real messages to recipients.
+
+The API has no send time here: schedule a campaign in the Klaviyo UI.`,
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		// First of all: a caller that asks for a later time must never get an
+		// immediate send.
+		if cmd.Flags().Changed("send-at") {
+			return usageError("--send-at is not supported: this endpoint always sends immediately; schedule the campaign in the Klaviyo UI")
+		}
+
 		ctx := context.Background()
 		c, err := getClient(cmd)
 		if err != nil {
 			return err
 		}
 
-		sendAt, _ := cmd.Flags().GetString("send-at")
-		if sendAt != "" {
-			fmt.Fprintf(os.Stderr, "WARNING: Scheduling campaign %s for %s.\n", args[0], sendAt)
-		} else {
-			fmt.Fprintf(os.Stderr, "WARNING: Sending campaign %s immediately.\n", args[0])
-		}
-
 		body := map[string]any{
 			"data": map[string]any{
 				"type": "campaign-send-job",
+				"id":   args[0],
 			},
 		}
 
-		if sendAt != "" {
-			bodyData := body["data"].(map[string]any)
-			bodyData["attributes"] = map[string]any{
-				"send_at": sendAt,
-			}
-		}
-
-		// Add campaign relationship
-		bodyData := body["data"].(map[string]any)
-		bodyData["relationships"] = map[string]any{
-			"campaign": jsonapiRelationship("campaign", args[0]),
-		}
-
-		if handled, err := gate(cmd, fmt.Sprintf("send campaign %s (emails real recipients)", args[0])); handled {
+		if handled, err := gate(cmd, fmt.Sprintf("send campaign %s immediately (reaches real recipients)", args[0])); handled {
 			return err
+		}
+		if !dryRunFlag {
+			fmt.Fprintf(os.Stderr, "WARNING: Sending campaign %s immediately.\n", args[0])
 		}
 		resp, err := c.Post(ctx, "campaign-send-jobs", body)
 		if err != nil {
 			return err
 		}
-		if sendAt != "" {
-			fmt.Fprintln(os.Stderr, "Campaign scheduled.")
-		} else {
-			fmt.Fprintln(os.Stderr, "Campaign send job created.")
-		}
+		fmt.Fprintln(os.Stderr, "Campaign send job created.")
 		return printData("campaigns.send", client.FlattenResponse(resp, rawFlag))
 	},
 }
@@ -366,7 +375,11 @@ func init() {
 	campaignsListCmd.Flags().StringVar(&campaignChannelFilter, "channel", "", "Filter by channel (legacy revisions < 2026-10-15 only)")
 
 	campaignsCreateCmd.Flags().String("name", "", "Campaign name (required)")
-	campaignsCreateCmd.Flags().String("channel", "", "Deprecated, ignored since revision 2026-10-15")
+	campaignsCreateCmd.Flags().String("include", "", "Comma-separated list or segment IDs that receive the campaign")
+	campaignsCreateCmd.Flags().String("exclude", "", "Comma-separated list or segment IDs that do not receive it")
+	// Kept only to refuse them with an explanation.
+	campaignsCreateCmd.Flags().String("channel", "", "Not supported since revision 2026-10-15")
+	_ = campaignsCreateCmd.Flags().MarkHidden("channel")
 
 	campaignsReportCmd.Flags().StringVar(&campaignReportTimeframe, "timeframe", "", "Predefined timeframe (e.g. last_30_days)")
 	campaignsReportCmd.Flags().StringVar(&campaignReportStart, "start", "", "Custom range start (ISO 8601)")
@@ -375,7 +388,8 @@ func init() {
 	campaignsReportCmd.Flags().StringVar(&campaignReportConversionID, "conversion-metric-id", "", "Conversion metric ID (required, e.g. Placed Order metric)")
 
 	campaignsCloneCmd.Flags().String("name", "", "Name for the cloned campaign")
-	campaignsSendCmd.Flags().String("send-at", "", "Schedule send time (ISO 8601, omit for immediate)")
+	campaignsSendCmd.Flags().String("send-at", "", "Not supported: the API sends immediately")
+	_ = campaignsSendCmd.Flags().MarkHidden("send-at")
 
 	campaignsCmd.AddCommand(campaignsListCmd, campaignsGetCmd, campaignsCreateCmd, campaignsPutCmd, campaignsCloneCmd, campaignsSendCmd, campaignsDeleteCmd, campaignsReportCmd)
 	rootCmd.AddCommand(campaignsCmd)

@@ -40,18 +40,18 @@ func TestRequireConfirm(t *testing.T) {
 	}
 }
 
-// TestGate covers the one-line helper: --dry-run previews (handled, nil) and
-// the default refusal (handled, write_locked).
+// TestGate covers the one-line helper: --dry-run names the action and goes on (the
+// client blocks the request) and the default refusal (handled, write_locked).
 func TestGate(t *testing.T) {
 	cmd := rootCmd
 
-	t.Run("dry-run previews and is handled", func(t *testing.T) {
+	t.Run("dry-run goes on to the client", func(t *testing.T) {
 		origDry, origYes := dryRunFlag, yesFlag
 		t.Cleanup(func() { dryRunFlag, yesFlag = origDry, origYes })
 		dryRunFlag, yesFlag = true, false
 		handled, err := gate(cmd, "delete list abc")
-		if !handled || err != nil {
-			t.Fatalf("dry-run: want handled=true err=nil, got handled=%v err=%v", handled, err)
+		if handled || err != nil {
+			t.Fatalf("dry-run: want handled=false err=nil, got handled=%v err=%v", handled, err)
 		}
 	})
 

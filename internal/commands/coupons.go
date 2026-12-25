@@ -312,7 +312,7 @@ func init() {
 	couponsCodesCreateCmd.Flags().String("unique-code", "", "Unique coupon code (required)")
 	couponsCodesCreateCmd.Flags().String("expires-at", "", "Expiration datetime (ISO 8601)")
 
-	couponsCodesUpdateCmd.Flags().String("status", "", "Coupon code status")
+	couponsCodesUpdateCmd.Flags().String("status", "", "Coupon code status (e.g. UNASSIGNED, ASSIGNED_TO_PROFILE, USED)")
 	couponsCodesUpdateCmd.Flags().String("expires-at", "", "New expiration datetime (ISO 8601)")
 
 	couponsCodesCmd.AddCommand(couponsCodesListCmd, couponsCodesGetCmd, couponsCodesCreateCmd, couponsCodesUpdateCmd, couponsCodesDeleteCmd)

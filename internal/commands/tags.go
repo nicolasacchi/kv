@@ -97,6 +97,16 @@ var tagsCreateCmd = &cobra.Command{
 	},
 }
 
+// checkTagResource refuses the resource types that cannot have a tag: the type
+// is also a part of the request path.
+func checkTagResource(resourceType string) error {
+	switch resourceType {
+	case "campaign", "flow", "list", "segment":
+		return nil
+	}
+	return usageError("%q is not valid for --resource-type; valid values: campaign, flow, list, segment", resourceType)
+}
+
 var tagsAssignCmd = &cobra.Command{
 	Use:   "assign <tag-id>",
 	Short: "Assign a tag to a resource",
@@ -112,6 +122,9 @@ var tagsAssignCmd = &cobra.Command{
 		resourceID, _ := cmd.Flags().GetString("resource-id")
 		if resourceType == "" || resourceID == "" {
 			return fmt.Errorf("--resource-type and --resource-id are required")
+		}
+		if err := checkTagResource(resourceType); err != nil {
+			return err
 		}
 
 		path := fmt.Sprintf("tags/%s/relationships/%ss", args[0], resourceType)
@@ -192,6 +205,9 @@ var tagsRemoveCmd = &cobra.Command{
 		if resourceType == "" || resourceID == "" {
 			return fmt.Errorf("--resource-type and --resource-id are required")
 		}
+		if err := checkTagResource(resourceType); err != nil {
+			return err
+		}
 
 		path := fmt.Sprintf("tags/%s/relationships/%ss", args[0], resourceType)
 		if handled, err := gate(cmd, fmt.Sprintf("remove tag %s from %s %s", args[0], resourceType, resourceID)); handled {
@@ -213,7 +229,7 @@ func init() {
 	tagsAssignCmd.Flags().String("resource-type", "", "Resource type (campaign, flow, list, segment)")
 	tagsAssignCmd.Flags().String("resource-id", "", "Resource ID")
 
-	tagsRemoveCmd.Flags().String("resource-type", "", "Resource type")
+	tagsRemoveCmd.Flags().String("resource-type", "", "Resource type (campaign, flow, list, segment)")
 	tagsRemoveCmd.Flags().String("resource-id", "", "Resource ID")
 
 	tagsUpdateCmd.Flags().String("name", "", "New tag name (required)")

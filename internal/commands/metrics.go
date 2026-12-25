@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 
-	cliout "github.com/nicolasacchi/clicore/output"
 	"github.com/nicolasacchi/kv/internal/client"
 	"github.com/spf13/cobra"
 )
@@ -80,19 +79,24 @@ var (
 	aggTimezone     string
 )
 
+// aggregateMeasurements are the values the API accepts.
+var aggregateMeasurements = []string{"count", "sum_value", "unique"}
+
 var metricsAggregatesCmd = &cobra.Command{
 	Use:   "aggregates <metric-id>",
 	Short: "Query metric aggregates",
 	Long: `Query and aggregate event data with filtering and grouping.
 
-Measurements: count, sum_value, unique, average_value, min_value, max_value
-Intervals: day, week, month
+Measurements: count, sum_value, unique (for an average, divide sum_value by count)
+Intervals: hour, day, week, month
 Each output row carries "dates", the start of each interval: dates[i] belongs
 to measurements.<name>[i]. With --by, every page of groups is read; --max-results
 caps the number of groups. Every row repeats the dates: with many groups, --raw
 is much smaller, as it prints them once (attributes.dates, attributes.data).
 
-Group by: $flow, $campaign, $message, $variation, $attributed_channel
+Group by: $flow, $message, $variation, $attributed_flow, $attributed_message,
+$attributed_channel, "Campaign Name" and others. $message is the ID of a
+campaign message or of a flow message.
 
 Examples:
   kv metrics aggregates <ID> --measurements count,unique --interval day --start 2024-06-01 --end 2024-06-30
@@ -111,7 +115,10 @@ Examples:
 
 		measurements := []string{"count"}
 		if aggMeasurements != "" {
-			measurements = strings.Split(aggMeasurements, ",")
+			measurements, err = checkedList("measurements", aggMeasurements, aggregateMeasurements, " (for an average, divide sum_value by count)")
+			if err != nil {
+				return err
+			}
 		}
 
 		interval := "day"
@@ -159,7 +166,7 @@ Examples:
 			return printAggregates(resp)
 		}
 
-		resp, more, err := c.AggregateAll(ctx, body, cliout.ResolveLimit(maxResultsFlag))
+		resp, more, err := c.AggregateAll(ctx, body, resolveMaxResults())
 		if err != nil {
 			if isTruncated(err) {
 				if perr := printAggregates(resp); perr != nil {
@@ -185,11 +192,11 @@ func printAggregates(resp *client.JSONAPIResponse) error {
 func init() {
 	metricsListCmd.Flags().String("integration", "", "Filter by integration name")
 
-	metricsAggregatesCmd.Flags().StringVar(&aggMeasurements, "measurements", "count", "Comma-separated measurements (count, sum_value, unique, average_value, min_value, max_value)")
-	metricsAggregatesCmd.Flags().StringVar(&aggInterval, "interval", "day", "Aggregation interval (day, week, month)")
+	metricsAggregatesCmd.Flags().StringVar(&aggMeasurements, "measurements", "count", "Comma-separated measurements (count, sum_value, unique)")
+	metricsAggregatesCmd.Flags().StringVar(&aggInterval, "interval", "day", "Aggregation interval (hour, day, week, month)")
 	metricsAggregatesCmd.Flags().StringVar(&aggStart, "start", "", "Date range start (ISO 8601, required)")
 	metricsAggregatesCmd.Flags().StringVar(&aggEnd, "end", "", "Date range end (ISO 8601, required)")
-	metricsAggregatesCmd.Flags().StringVar(&aggBy, "by", "", "Comma-separated grouping dimensions ($flow, $campaign, etc.)")
+	metricsAggregatesCmd.Flags().StringVar(&aggBy, "by", "", "Comma-separated grouping dimensions ($flow, $message, etc.)")
 	metricsAggregatesCmd.Flags().StringVar(&aggFilter, "filter", "", "Additional filter expression")
 	metricsAggregatesCmd.Flags().StringVar(&aggTimezone, "timezone", "UTC", "Timezone for aggregation")
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/nicolasacchi/kv/internal/client"
 	"github.com/spf13/cobra"
@@ -18,7 +17,7 @@ var webhooksCmd = &cobra.Command{
 Examples:
   kv webhooks list
   kv webhooks get <ID>
-  kv webhooks create --url https://example.com/hook --events placed_order,ordered_product
+  kv webhooks create --name "SMS events" --url https://example.com/hook --secret <KEY> --events event:klaviyo.sent_sms
   kv webhooks delete <ID> --yes`,
 }
 
@@ -63,6 +62,15 @@ var webhooksGetCmd = &cobra.Command{
 	},
 }
 
+// webhookTopics is the relationships object that subscribes a webhook to topics.
+func webhookTopics(topics []string) map[string]any {
+	refs := make([]map[string]any, len(topics))
+	for i, t := range topics {
+		refs[i] = map[string]any{"type": "webhook-topic", "id": t}
+	}
+	return map[string]any{"webhook-topics": map[string]any{"data": refs}}
+}
+
 var webhooksCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a new webhook",
@@ -80,19 +88,24 @@ var webhooksCreateCmd = &cobra.Command{
 		if urlFlag == "" {
 			return fmt.Errorf("--url is required")
 		}
-		if eventsFlag == "" {
+		topics := splitList(eventsFlag)
+		if len(topics) == 0 {
 			return fmt.Errorf("--events is required")
 		}
+		nameFlag, _ := cmd.Flags().GetString("name")
+		if nameFlag == "" {
+			return usageError("--name is required")
+		}
+		if secretFlag == "" {
+			return usageError("--secret is required: Klaviyo signs every webhook request with it")
+		}
 
-		attrs := map[string]any{
+		body := jsonapiBody("webhook", map[string]any{
+			"name":         nameFlag,
 			"endpoint_url": urlFlag,
-			"events":       strings.Split(eventsFlag, ","),
-		}
-		if secretFlag != "" {
-			attrs["secret"] = secretFlag
-		}
-
-		body := jsonapiBody("webhook", attrs)
+			"secret_key":   secretFlag,
+		})
+		body["data"].(map[string]any)["relationships"] = webhookTopics(topics)
 		resp, err := c.Post(ctx, "webhooks", body)
 		if err != nil {
 			return err
@@ -121,18 +134,25 @@ var webhooksUpdateCmd = &cobra.Command{
 		if urlFlag != "" {
 			attrs["endpoint_url"] = urlFlag
 		}
-		if eventsFlag != "" {
-			attrs["events"] = strings.Split(eventsFlag, ",")
+		if nameFlag, _ := cmd.Flags().GetString("name"); nameFlag != "" {
+			attrs["name"] = nameFlag
 		}
 		if secretFlag != "" {
-			attrs["secret"] = secretFlag
+			attrs["secret_key"] = secretFlag
+		}
+		topics := splitList(eventsFlag)
+		if eventsFlag != "" && len(topics) == 0 {
+			return usageError("--events has no topic")
 		}
 
-		if len(attrs) == 0 {
-			return fmt.Errorf("at least one attribute to update is required (--url, --events, --secret)")
+		if len(attrs) == 0 && len(topics) == 0 {
+			return fmt.Errorf("at least one attribute to update is required (--name, --url, --events, --secret)")
 		}
 
 		body := jsonapiBodyWithID("webhook", args[0], attrs)
+		if len(topics) > 0 {
+			body["data"].(map[string]any)["relationships"] = webhookTopics(topics)
+		}
 		resp, err := c.Patch(ctx, "webhooks/"+args[0], body)
 		if err != nil {
 			return err
@@ -166,12 +186,14 @@ var webhooksDeleteCmd = &cobra.Command{
 }
 
 func init() {
-	webhooksCreateCmd.Flags().String("url", "", "Webhook endpoint URL (required)")
-	webhooksCreateCmd.Flags().String("events", "", "Comma-separated event types (required)")
-	webhooksCreateCmd.Flags().String("secret", "", "Webhook signing secret")
+	webhooksCreateCmd.Flags().String("name", "", "Webhook name (required)")
+	webhooksCreateCmd.Flags().String("url", "", "Webhook endpoint URL, https (required)")
+	webhooksCreateCmd.Flags().String("events", "", "Comma-separated topic IDs, e.g. event:klaviyo.sent_sms (required)")
+	webhooksCreateCmd.Flags().String("secret", "", "Webhook signing secret (required)")
 
+	webhooksUpdateCmd.Flags().String("name", "", "New webhook name")
 	webhooksUpdateCmd.Flags().String("url", "", "New webhook endpoint URL")
-	webhooksUpdateCmd.Flags().String("events", "", "New comma-separated event types")
+	webhooksUpdateCmd.Flags().String("events", "", "New comma-separated topic IDs, e.g. event:klaviyo.sent_sms")
 	webhooksUpdateCmd.Flags().String("secret", "", "New webhook signing secret")
 
 	webhooksCmd.AddCommand(webhooksListCmd, webhooksGetCmd, webhooksCreateCmd, webhooksUpdateCmd, webhooksDeleteCmd)

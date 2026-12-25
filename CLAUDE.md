@@ -33,7 +33,7 @@ Resolution order: `--api-key` flag > `KLAVIYO_API_KEY` env > `KV_API_KEY` env > 
 | 0 | Success |
 | 1 | Other error (5xx, network, CLI usage) |
 | 2 | Auth error (401, 403) |
-| 3 | Validation (400, 409, 422) |
+| 3 | Validation (400, 409, 422, or arguments the API cannot accept: refused before any request) |
 | 4 | Not found (404) |
 | 5 | Rate limited (429) |
 | 6 | Write refused, confirmation required (`write_locked`) |
@@ -46,7 +46,7 @@ Resolution order: `--api-key` flag > `KLAVIYO_API_KEY` env > `KV_API_KEY` env > 
 --json                Force JSON output
 --jq STRING           gjson path filter (implies --json)
 --revision STRING     API revision header (default: 2026-10-15)
---max-results INT     Cap total results (default: 0 = no cap, max 50 pages; CLAUDECODE callers default to 100)
+--max-results INT     Cap total results (0 = no cap, max 50 pages; unset: 100 under CLAUDECODE, else no cap)
 --no-paginate         First page only
 --raw                 Skip JSON:API flattening
 --verbose             Log request/response to stderr
@@ -56,12 +56,14 @@ Resolution order: `--api-key` flag > `KLAVIYO_API_KEY` env > `KV_API_KEY` env > 
 
 ## Gotchas
 
-- `--dry-run` is enforced in the client layer for every command: writes are previewed, never sent. Report/aggregate/render POSTs are read-only (`PostRead`) and still run. Retries: network errors and 5xx only for idempotent methods and read-only POSTs; 429 for all; Retry-After capped at 60s
+- `--dry-run` is enforced in the client layer for every command: writes are previewed (body included, secrets and addresses masked), never sent. `gate()` lets a dry run go on to the client. Report/aggregate/render POSTs are read-only (`PostRead`) and still run. Retries: network errors and 5xx only for idempotent methods and read-only POSTs; 429 for all; Retry-After capped at 60s
 
 - `--jq` uses **gjson** syntax, NOT jq. Array iteration: `#.field`. Object extraction: `#.{a:a,b:b}`
-- Default revision 2026-10-15 = omnichannel campaigns: `campaigns list` takes no `--status`/`--channel` filter (not filterable); `create` sends no channel. With `--revision` < 2026-10-15 the legacy behaviour (channel filter defaulting to email) is kept
-- Report commands (`campaigns report`, `flows report`, `segments report`) **require** `--conversion-metric-id`
+- Default revision 2026-10-15 = omnichannel campaigns: `campaigns list` takes no `--status`/`--channel` filter (not filterable); `create` takes no channel, and sends one audience (empty without `--include`/`--exclude`) and no message. With `--revision` < 2026-10-15 the legacy list filter (channel defaulting to email) is kept, and `create` is refused
+- Report commands (`campaigns report`, `flows report`) **require** `--conversion-metric-id`; `segments report` has no conversion metric and its own statistics, and is limited to 2 calls per minute and 225 per day
 - `metrics aggregates` **requires** `--start` and `--end`
+- `campaigns send` always sends at once; `--send-at` is refused (exit 3). Schedule in the Klaviyo UI
+- `profiles suppress` needs an address: with a profile ID, kv reads the address first, also with `--dry-run`
 - `webhooks` endpoints require Klaviyo Advanced KDP plan (403 without it)
 - Pagination is automatic, capped at 50 pages: if more pages exist the rows fetched are printed, a warning goes to stderr and the exit code is 1 (kind `truncated`) — narrow with filters. Use `--max-results N` to cap or `--no-paginate` for first page only
 - When a cap (`--max-results`, or the 100-row CLAUDECODE default) leaves rows out, a note goes to stderr
@@ -90,10 +92,10 @@ kv campaigns list [--status draft|scheduled|sent] [--channel email|sms]
 kv campaigns get <ID>
 # Output: {id, type, name, status, ...}
 
-kv campaigns create --name "Name" [--channel email]
+kv campaigns create --name "Name" [--include LIST_ID,SEGMENT_ID] [--exclude SEGMENT_ID]
 kv campaigns put <file.json>
 kv campaigns clone <ID> [--name "New Name"]
-kv campaigns send <ID> [--send-at ISO] --yes  # WARNING: sends real emails
+kv campaigns send <ID> --yes  # WARNING: sends at once to real recipients
 kv campaigns delete <ID> --yes
 
 kv campaigns report <ID> --conversion-metric-id <METRIC_ID> \
@@ -124,12 +126,12 @@ kv segments list [--full]
 # Output: [{id, type, name, created, updated, is_active}]; definition only with --full (or segments get)
 
 kv segments get <ID>
-kv segments create --name "Name" [--definition '<json>']
+kv segments create --name "Name" --definition '{"condition_groups":[]}'   # the condition groups are the content of the segment
 kv segments update <ID> [--name "Name"] [--definition '<json>']
 kv segments delete <ID> --yes
 
-kv segments report <ID> --conversion-metric-id <METRIC_ID> \
-  [--timeframe last_30_days] [--stats opens,clicks]
+kv segments report <ID> [--timeframe last_30_days] [--stats total_members,members_added]
+# Statistics: members_added, members_removed, net_members_changed, total_members (default: all)
 ```
 
 ### metrics
@@ -143,8 +145,8 @@ kv metrics get <ID>
 kv metrics aggregates <METRIC_ID> \
   --start 2024-06-01 --end 2024-06-30 \
   [--measurements count,unique,sum_value] \
-  [--interval day|week|month] \
-  [--by '$flow,$campaign'] \
+  [--interval hour|day|week|month] \
+  [--by '$flow,$message'] \
   [--filter 'equals(field,"value")'] \
   [--timezone UTC]
 # Output: [{dimensions: [...], dates: [ISO, ISO, ...], measurements: {count: [N, N, ...]}}]
@@ -175,8 +177,8 @@ kv profiles get <ID>
 kv profiles create --email user@example.com [--first-name Jane] [--last-name Doe] \
   [--phone +1234567890] [--properties '{"key":"val"}']
 kv profiles update <ID> [--first-name Jane] [--properties '{"key":"val"}']
-kv profiles suppress <ID> --yes
-kv profiles merge --source <ID> --destination <ID> --yes
+kv profiles suppress <ID|EMAIL> --yes       # with an ID, reads the address of the profile first
+kv profiles merge --source <SOURCE_ID> --destination <DESTINATION_ID> --yes  # the source profile is deleted
 ```
 
 ### lists
@@ -229,7 +231,7 @@ kv tags remove <TAG_ID> --resource-type campaign --resource-id <ID> --yes
 kv templates list [--full]
 # Output: [{id, type, name, editor_type, created, updated}]; html, text and amp only with --full (or templates get)
 kv templates get <ID>
-kv templates create --name "Name" [--html '<html>' | --html @file.html] [--editor-type CODE]
+kv templates create --name "Name" --html @file.html [--editor-type CODE|USER_DRAGGABLE]
 kv templates update <ID> [--name "Name"] [--html '<html>' | --html @file.html]
 kv templates clone <ID> [--name "Clone Name"]
 kv templates delete <ID> --yes
@@ -243,17 +245,18 @@ Requires Advanced KDP plan.
 ```bash
 kv webhooks list
 kv webhooks get <ID>
-kv webhooks create --url https://example.com/hook --events event1,event2 [--secret KEY]
-kv webhooks update <ID> [--url URL] [--events events] [--secret KEY]
+kv webhooks create --name "SMS events" --url https://example.com/hook --secret <KEY> --events event:klaviyo.sent_sms
+kv webhooks update <ID> [--name "Name"] [--url URL] [--events topics] [--secret KEY]
 kv webhooks delete <ID> --yes
 ```
 
 ### privacy
 
 ```bash
-kv privacy request-deletion --email user@example.com [--phone +1234567890] --yes
-kv privacy status <REQUEST_ID>
+kv privacy request-deletion --email user@example.com --yes   # or --phone, not both
 ```
+
+Klaviyo has no endpoint for the status of a request: look for the profile with `kv profiles list --email`.
 
 ### coupons
 
@@ -307,7 +310,7 @@ kv flows report FLOW_ID --conversion-metric-id METRIC_ID \
 
 ## Report Statistics
 
-Available for `campaigns report`, `flows report`, `segments report`:
+Available for `campaigns report` and `flows report`:
 
 ```
 opens, opens_unique, open_rate, clicks, clicks_unique, click_rate,
@@ -360,3 +363,7 @@ make build     # ./bin/kv
 make install   # $GOPATH/bin/kv
 make test      # go test ./...
 ```
+
+`internal/commands/bodies_test.go` compares the body of every write verb, dry run included, with
+`testdata/klaviyo_schemas.json`, an extract of Klaviyo's OpenAPI file. A new verb needs a case there;
+when `DefaultRevision` changes, make the extract again with `testdata/extract_schemas.py`.

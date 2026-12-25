@@ -74,20 +74,19 @@ var templatesRenderCmd = &cobra.Command{
 			return err
 		}
 
-		attrs := map[string]any{
-			"id": args[0],
-		}
-
+		// The API requires the context even when there is nothing to send.
+		ctxData := map[string]any{}
 		contextJSON, _ := cmd.Flags().GetString("context")
 		if contextJSON != "" {
-			var ctxData map[string]any
 			if err := json.Unmarshal([]byte(contextJSON), &ctxData); err != nil {
 				return fmt.Errorf("invalid --context JSON: %w", err)
 			}
-			attrs["context"] = ctxData
+			if ctxData == nil { // --context null
+				ctxData = map[string]any{}
+			}
 		}
 
-		body := jsonapiBody("template", attrs)
+		body := jsonapiBodyWithID("template", args[0], map[string]any{"context": ctxData})
 		resp, err := c.PostRead(ctx, "template-render", body)
 		if err != nil {
 			return err
@@ -111,28 +110,32 @@ var templatesCreateCmd = &cobra.Command{
 			return fmt.Errorf("--name is required")
 		}
 
-		attrs := map[string]any{
-			"name": name,
-		}
-
 		editorType, _ := cmd.Flags().GetString("editor-type")
-		if editorType != "" {
-			attrs["editor_type"] = editorType
+		switch editorType {
+		case "CODE", "USER_DRAGGABLE":
+		case "SYSTEM_DRAGGABLE", "DRAG_AND_DROP":
+			return usageError("--editor-type %s is not supported: a drag-and-drop template needs a definition, not HTML; use CODE or USER_DRAGGABLE", editorType)
+		default:
+			return usageError("%q is not valid for --editor-type; use CODE or USER_DRAGGABLE", editorType)
 		}
 
 		html, _ := cmd.Flags().GetString("html")
-		if html != "" {
-			if strings.HasPrefix(html, "@") {
-				fileData, err := os.ReadFile(html[1:])
-				if err != nil {
-					return fmt.Errorf("read html file: %w", err)
-				}
-				html = string(fileData)
+		if html == "" {
+			return usageError("--html is required: the API does not create a %s template without HTML", editorType)
+		}
+		if strings.HasPrefix(html, "@") {
+			fileData, err := os.ReadFile(html[1:])
+			if err != nil {
+				return fmt.Errorf("read html file: %w", err)
 			}
-			attrs["html"] = html
+			html = string(fileData)
 		}
 
-		body := jsonapiBody("template", attrs)
+		body := jsonapiBody("template", map[string]any{
+			"name":        name,
+			"editor_type": editorType,
+			"html":        html,
+		})
 		resp, err := c.Post(ctx, "templates", body)
 		if err != nil {
 			return err
@@ -196,16 +199,13 @@ var templatesCloneCmd = &cobra.Command{
 			return err
 		}
 
-		attrs := map[string]any{
-			"id": args[0],
-		}
-
+		attrs := map[string]any{}
 		name, _ := cmd.Flags().GetString("name")
 		if name != "" {
 			attrs["name"] = name
 		}
 
-		body := jsonapiBody("template-clone", attrs)
+		body := jsonapiBodyWithID("template", args[0], attrs)
 		resp, err := c.Post(ctx, "template-clone", body)
 		if err != nil {
 			return err
@@ -242,15 +242,15 @@ func init() {
 	addFullFlag(templatesListCmd, "templates.list")
 
 	templatesCreateCmd.Flags().String("name", "", "Template name (required)")
-	templatesCreateCmd.Flags().String("html", "", "HTML content or @filepath to read from file")
-	templatesCreateCmd.Flags().String("editor-type", "", "Editor type (CODE or DRAG_AND_DROP)")
+	templatesCreateCmd.Flags().String("html", "", "HTML content or @filepath to read from file (required)")
+	templatesCreateCmd.Flags().String("editor-type", "CODE", "Editor type (CODE or USER_DRAGGABLE)")
 
 	templatesUpdateCmd.Flags().String("name", "", "New template name")
 	templatesUpdateCmd.Flags().String("html", "", "New HTML content or @filepath to read from file")
 
 	templatesCloneCmd.Flags().String("name", "", "Name for the cloned template")
 
-	templatesRenderCmd.Flags().String("context", "", "Render context as JSON string")
+	templatesRenderCmd.Flags().String("context", "", "Render context as JSON string (default {})")
 
 	templatesCmd.AddCommand(templatesListCmd, templatesGetCmd, templatesCreateCmd, templatesUpdateCmd, templatesCloneCmd, templatesDeleteCmd, templatesRenderCmd)
 	rootCmd.AddCommand(templatesCmd)
