@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/nicolasacchi/kv/internal/client"
 	"github.com/spf13/cobra"
@@ -19,7 +18,7 @@ var segmentsCmd = &cobra.Command{
 Examples:
   kv segments list
   kv segments get <ID>
-  kv segments report <ID> --conversion-metric-id <METRIC_ID> --timeframe last_30_days`,
+  kv segments report <ID> --timeframe last_30_days`,
 }
 
 var segmentsListCmd = &cobra.Command{
@@ -63,6 +62,18 @@ var segmentsGetCmd = &cobra.Command{
 	},
 }
 
+// parseDefinition reads the --definition flag of create and update.
+func parseDefinition(s string) (map[string]any, error) {
+	var def map[string]any
+	if err := json.Unmarshal([]byte(s), &def); err != nil {
+		return nil, fmt.Errorf("invalid --definition JSON: %w", err)
+	}
+	if _, ok := def["condition_groups"].([]any); !ok {
+		return nil, usageError("--definition must be an object with a condition_groups array")
+	}
+	return def, nil
+}
+
 var segmentsCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a new segment",
@@ -78,20 +89,16 @@ var segmentsCreateCmd = &cobra.Command{
 			return fmt.Errorf("--name is required")
 		}
 
-		attrs := map[string]any{
-			"name": name,
-		}
-
 		definitionJSON, _ := cmd.Flags().GetString("definition")
-		if definitionJSON != "" {
-			var def map[string]any
-			if err := json.Unmarshal([]byte(definitionJSON), &def); err != nil {
-				return fmt.Errorf("invalid --definition JSON: %w", err)
-			}
-			attrs["definition"] = def
+		if definitionJSON == "" {
+			return usageError("--definition is required: the API does not create a segment without one ('kv segments get <ID>' shows the definition of an existing segment)")
+		}
+		def, err := parseDefinition(definitionJSON)
+		if err != nil {
+			return err
 		}
 
-		body := jsonapiBody("segment", attrs)
+		body := jsonapiBody("segment", map[string]any{"name": name, "definition": def})
 		resp, err := c.Post(ctx, "segments", body)
 		if err != nil {
 			return err
@@ -120,9 +127,9 @@ var segmentsUpdateCmd = &cobra.Command{
 			attrs["name"] = name
 		}
 		if definitionJSON != "" {
-			var def map[string]any
-			if err := json.Unmarshal([]byte(definitionJSON), &def); err != nil {
-				return fmt.Errorf("invalid --definition JSON: %w", err)
+			def, err := parseDefinition(definitionJSON)
+			if err != nil {
+				return err
 			}
 			attrs["definition"] = def
 		}
@@ -165,20 +172,25 @@ var segmentsDeleteCmd = &cobra.Command{
 }
 
 var (
-	segmentReportTimeframe    string
-	segmentReportStart        string
-	segmentReportEnd          string
-	segmentReportStats        string
-	segmentReportConversionID string
+	segmentReportTimeframe string
+	segmentReportStart     string
+	segmentReportEnd       string
+	segmentReportStats     string
 )
+
+// segmentStatistics are the values the API accepts, all sent by default.
+var segmentStatistics = []string{"members_added", "members_removed", "net_members_changed", "total_members"}
 
 var segmentsReportCmd = &cobra.Command{
 	Use:   "report <id>",
-	Short: "Get segment performance report",
+	Short: "Get segment membership report",
 	Long: `Get segment analytics values.
 
-Requires --conversion-metric-id (the metric ID for conversions, e.g. Placed Order).
-Use 'kv metrics list' to find metric IDs.`,
+Statistics: members_added, members_removed, net_members_changed, total_members
+(all of them by default). For opens, clicks and conversions use the campaigns or
+flows report.
+
+Klaviyo allows few of these calls: 1 per second, 2 per minute, 225 per day.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := context.Background()
@@ -187,25 +199,23 @@ Use 'kv metrics list' to find metric IDs.`,
 			return err
 		}
 
-		if segmentReportConversionID == "" {
-			return fmt.Errorf("--conversion-metric-id is required (use 'kv metrics list' to find IDs)")
-		}
-
 		tf, err := parseTimeframe(segmentReportTimeframe, segmentReportStart, segmentReportEnd)
 		if err != nil {
 			return err
 		}
 
-		stats := []string{"opens", "open_rate", "clicks", "click_rate", "recipients", "delivered", "unsubscribes"}
+		stats := segmentStatistics
 		if segmentReportStats != "" {
-			stats = strings.Split(segmentReportStats, ",")
+			stats, err = checkedList("stats", segmentReportStats, segmentStatistics, "")
+			if err != nil {
+				return err
+			}
 		}
 
 		body := jsonapiBody("segment-values-report", map[string]any{
-			"statistics":           stats,
-			"timeframe":            tf,
-			"conversion_metric_id": segmentReportConversionID,
-			"filter":               fmt.Sprintf("equals(segment_id,\"%s\")", args[0]),
+			"statistics": stats,
+			"timeframe":  tf,
+			"filter":     fmt.Sprintf("equals(segment_id,\"%s\")", args[0]),
 		})
 
 		resp, err := c.PostRead(ctx, "segment-values-reports", body)
@@ -222,11 +232,12 @@ func init() {
 	segmentsReportCmd.Flags().StringVar(&segmentReportTimeframe, "timeframe", "", "Predefined timeframe")
 	segmentsReportCmd.Flags().StringVar(&segmentReportStart, "start", "", "Custom range start (ISO 8601)")
 	segmentsReportCmd.Flags().StringVar(&segmentReportEnd, "end", "", "Custom range end (ISO 8601)")
-	segmentsReportCmd.Flags().StringVar(&segmentReportStats, "stats", "", "Comma-separated statistics")
-	segmentsReportCmd.Flags().StringVar(&segmentReportConversionID, "conversion-metric-id", "", "Conversion metric ID (required)")
+	segmentsReportCmd.Flags().StringVar(&segmentReportStats, "stats", "", "Comma-separated statistics (default: all four)")
+	segmentsReportCmd.Flags().String("conversion-metric-id", "", "Deprecated, ignored")
+	_ = segmentsReportCmd.Flags().MarkDeprecated("conversion-metric-id", "it is ignored: segment reports have no conversion metric")
 
 	segmentsCreateCmd.Flags().String("name", "", "Segment name (required)")
-	segmentsCreateCmd.Flags().String("definition", "", "Segment definition as JSON string")
+	segmentsCreateCmd.Flags().String("definition", "", "Segment definition as JSON string, with condition_groups (required)")
 
 	segmentsUpdateCmd.Flags().String("name", "", "New segment name")
 	segmentsUpdateCmd.Flags().String("definition", "", "New segment definition as JSON string")

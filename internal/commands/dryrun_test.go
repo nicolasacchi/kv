@@ -25,17 +25,22 @@ var readOnlyPosts = map[string]bool{
 }
 
 // skipFlags are flags that conflict with others when all are filled.
-var skipFlags = map[string]bool{"timeframe": true, "status": true, "channel": true}
+var skipFlags = map[string]bool{"timeframe": true, "status": true, "channel": true, "send-at": true, "stats": true, "measurements": true}
 
 // flagOverrides give specific flags a value the command can parse.
 var flagOverrides = map[string]string{
-	"kv flows update --status":        "draft",
-	"kv events create --properties":   "{}",
-	"kv profiles create --properties": "{}",
-	"kv profiles update --properties": "{}",
-	"kv segments create --definition": "{}",
-	"kv segments update --definition": "{}",
-	"kv templates render --context":   "{}",
+	"kv flows update --status":            "draft",
+	"kv events create --properties":       "{}",
+	"kv profiles create --properties":     "{}",
+	"kv profiles update --properties":     "{}",
+	"kv segments create --definition":     `{"condition_groups":[]}`,
+	"kv segments update --definition":     `{"condition_groups":[]}`,
+	"kv templates create --editor-type":   "CODE",
+	"kv tags assign --resource-type":      "campaign",
+	"kv tags remove --resource-type":      "campaign",
+	"kv profiles merge --destination":     "y",
+	"kv privacy request-deletion --phone": "",
+	"kv templates render --context":       "{}",
 }
 
 func leafCommands(c *cobra.Command, out *[]*cobra.Command) {
@@ -106,6 +111,10 @@ func TestDryRunSendsNoWrites(t *testing.T) {
 		t.Fatalf("expected the full command tree, found only %d leaves", len(leaves))
 	}
 
+	t.Cleanup(func() {
+		rootCmd.SetOut(nil)
+		rootCmd.SetErr(nil)
+	})
 	previews := 0
 	for _, leaf := range leaves {
 		path := strings.Fields(leaf.CommandPath())[1:] // drop "kv"
@@ -143,6 +152,9 @@ func TestDryRunSendsNoWrites(t *testing.T) {
 			if leaf.CommandPath() == "kv campaigns put" && n == 1 {
 				pos[0] = payload
 			}
+			if leaf.CommandPath() == "kv profiles suppress" && n == 1 {
+				pos[0] = "user@example.com"
+			}
 			if leaf.Args != nil && leaf.Args(leaf, pos) != nil {
 				continue
 			}
@@ -173,7 +185,7 @@ func TestDryRunSendsNoWrites(t *testing.T) {
 	if len(writes) > 0 {
 		t.Fatalf("state-changing requests reached the server under --dry-run: %v", writes)
 	}
-	if previews < 20 {
+	if previews < 45 {
 		t.Fatalf("only %d commands reached the client dry-run chokepoint; the walker is not exercising mutating verbs", previews)
 	}
 	t.Logf("%d leaves, %d dry-run previews, %d reads", len(leaves), previews, reads)

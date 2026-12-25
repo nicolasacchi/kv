@@ -68,12 +68,12 @@ revision = "2026-10-15"
 | `--json` | false | Force JSON output (auto-enabled when piped) |
 | `--jq` | — | gjson path filter (implies `--json`) |
 | `--revision` | `2026-10-15` | API revision header |
-| `--max-results` | 0 | Cap results (0 = no cap, up to 50 pages; exits 1 with a warning if more pages exist). A cap that leaves rows out is noted on stderr |
+| `--max-results` | — | Cap results. `0` = no cap, up to 50 pages (exits 1 with a warning if more pages exist). Unset: 100 when `CLAUDECODE` is set, else no cap. A cap that leaves rows out is noted on stderr |
 | `--no-paginate` | false | First page only |
 | `--raw` | false | Output raw JSON:API (no flattening) |
 | `--verbose` | false | Request details to stderr |
 | `--yes` / `--confirm` | false | Confirm destructive operations (deletes, suppress, merge, send, GDPR deletion) |
-| `--dry-run` | false | Print the intended mutation and exit without sending |
+| `--dry-run` | false | Print the request that a write would send, body included, and exit without sending it |
 
 ## Output
 
@@ -101,7 +101,7 @@ kv flows get QQeuKd --jq "name"
 | 0 | Success |
 | 1 | API error (4xx/5xx) |
 | 2 | Auth error (401/403) |
-| 3 | Validation (400, 409, 422) |
+| 3 | Validation (400, 409, 422, or arguments the API cannot accept) |
 | 4 | Not found (404) |
 | 5 | Rate limited (429) |
 | 6 | Write refused — confirmation required (`write_locked`); re-run with `--yes` |
@@ -112,7 +112,7 @@ Fleet-canonical table (`clicore/cierrors.ExitCodeFor`). **Changed:** auth was `3
 flows, templates, campaigns, coupons, catalog, tags, webhooks), `profiles suppress`,
 `profiles merge`, `campaigns send`, and the GDPR `privacy request-deletion` — refuses
 unless `--yes`/`--confirm` is passed, exiting code `6` (`write_locked`). `--dry-run`
-previews the action and sends nothing. Automation must pass `--yes` explicitly so
+prints the request, body included, and sends nothing. Automation must pass `--yes` explicitly so
 destructive intent is recorded on the command line.
 
 ### Error Output
@@ -137,15 +137,15 @@ kv config current                                          # Show active project
 
 ### campaigns
 
-With the default revision 2026-10-15 (omnichannel campaigns) `--status`/`--channel` are not filterable and `create` sends no channel; pass `--revision 2025-10-15` to get the legacy filters (channel defaulting to `email`).
+With the default revision 2026-10-15 (omnichannel campaigns) `--status`/`--channel` are not filterable and `create` takes no channel; pass `--revision 2025-10-15` to get the legacy filters (channel defaulting to `email`). `create` works only with 2026-10-15 or later; it always sends one audience, because Klaviyo documents at least one as required, and no message.
 
 ```bash
 kv campaigns list [--status Draft|Scheduled|Sent] [--channel email|sms]
 kv campaigns get <ID>
-kv campaigns create --name "My Campaign" [--channel email]
+kv campaigns create --name "My Campaign" [--include LIST_ID,SEGMENT_ID] [--exclude SEGMENT_ID]
 kv campaigns put <file.json>              # Update from JSON file
 kv campaigns clone <ID> [--name "New Name"]
-kv campaigns send <ID> [--send-at ISO] --yes  # WARNING: sends real emails
+kv campaigns send <ID> --yes              # WARNING: sends at once to real recipients; schedule in the Klaviyo UI
 kv campaigns delete <ID> --yes
 kv campaigns report <ID> --conversion-metric-id <METRIC_ID> \
   [--timeframe last_30_days] [--stats opens,clicks,open_rate]
@@ -166,11 +166,13 @@ kv flows report <ID> --conversion-metric-id <METRIC_ID> [--timeframe last_30_day
 ```bash
 kv segments list [--full]                 # without --full, definition is left out
 kv segments get <ID>
-kv segments create --name "Name" [--definition '<json>']
+kv segments create --name "Name" --definition '{"condition_groups":[]}'   # the condition groups are the content of the segment
 kv segments update <ID> [--name "Name"] [--definition '<json>']
 kv segments delete <ID> --yes
-kv segments report <ID> --conversion-metric-id <METRIC_ID> [--timeframe last_30_days]
+kv segments report <ID> [--timeframe last_30_days] [--stats total_members,members_added]
 ```
+
+The segment report has its own statistics: `members_added`, `members_removed`, `net_members_changed`, `total_members` (all by default). Klaviyo allows 1 call per second, 2 per minute and 225 per day.
 
 ### metrics
 
@@ -181,10 +183,12 @@ kv metrics aggregates <ID> \
   --start 2024-06-01 --end 2024-06-30 \
   [--measurements count,unique] \
   [--interval day] \
-  [--by '$flow,$campaign'] \
+  [--by '$flow,$message'] \
   [--filter 'equals(some_field,"value")'] \
   [--timezone UTC]
 ```
+
+Measurements: `count`, `sum_value`, `unique` (an average is `sum_value` / `count`). Group a campaign by `$message`.
 
 Prints one row per group: `{dimensions, dates, measurements}`. `dates` holds the start of each interval, so `dates[i]` belongs to `measurements.count[i]`. All pages of groups are read; `--max-results` caps the number of groups. As every row repeats `dates`, output with many groups and intervals is large: `--raw` prints the dates once, in `attributes.dates`, with the rows in `attributes.data`.
 
@@ -206,8 +210,8 @@ kv profiles get <ID>
 kv profiles create --email user@example.com [--first-name Jane] [--last-name Doe] \
   [--phone +1234567890] [--properties '{"key":"val"}']
 kv profiles update <ID> [--first-name Jane] [--properties '{"key":"val"}']
-kv profiles suppress <ID> --yes
-kv profiles merge --source <ID> --destination <ID> --yes
+kv profiles suppress <ID|EMAIL> --yes       # with an ID, reads the address of the profile first
+kv profiles merge --source <SOURCE_ID> --destination <DESTINATION_ID> --yes  # the source profile is deleted
 ```
 
 ### lists
@@ -255,7 +259,7 @@ kv tags remove <TAG_ID> --resource-type campaign --resource-id <ID> --yes
 ```bash
 kv templates list [--full]                # without --full, html, text and amp are left out
 kv templates get <ID>
-kv templates create --name "Name" [--html '<html>' | --html @file.html] [--editor-type CODE]
+kv templates create --name "Name" --html @file.html [--editor-type CODE|USER_DRAGGABLE]
 kv templates update <ID> [--name "Name"] [--html '<html>' | --html @file.html]
 kv templates clone <ID> [--name "Clone Name"]
 kv templates delete <ID> --yes
@@ -269,17 +273,18 @@ Requires Klaviyo Advanced KDP plan.
 ```bash
 kv webhooks list
 kv webhooks get <ID>
-kv webhooks create --url https://example.com/hook --events placed_order,ordered_product
-kv webhooks update <ID> [--url URL] [--events events] [--secret KEY]
+kv webhooks create --name "SMS events" --url https://example.com/hook --secret <KEY> --events event:klaviyo.sent_sms
+kv webhooks update <ID> [--name "Name"] [--url URL] [--events topics] [--secret KEY]
 kv webhooks delete <ID> --yes
 ```
 
 ### privacy (GDPR)
 
 ```bash
-kv privacy request-deletion --email user@example.com --yes
-kv privacy status <REQUEST_ID>
+kv privacy request-deletion --email user@example.com --yes   # or --phone, not both
 ```
+
+Klaviyo has no endpoint for the status of a request: look for the profile with `kv profiles list --email`.
 
 ### coupons
 
@@ -307,7 +312,7 @@ kv images update <ID> --name "New Name"
 
 ## Report Statistics
 
-Available statistics for `campaigns report`, `flows report`, and `segments report`:
+Available statistics for `campaigns report` and `flows report`:
 
 | Stat | Description |
 |------|-------------|

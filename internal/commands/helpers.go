@@ -2,7 +2,10 @@ package commands
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+
+	"github.com/nicolasacchi/kv/internal/client"
 )
 
 // buildFilter constructs a Klaviyo filter string from individual filter parts.
@@ -45,6 +48,37 @@ func filterLessOrEqual(field, value string) string {
 		return ""
 	}
 	return fmt.Sprintf("less-or-equal(%s,%s)", field, value)
+}
+
+// usageError is an argument that the API cannot accept, refused before any
+// request (exit 3, as for a validation error of the API).
+func usageError(format string, a ...any) error {
+	return &client.APIError{Kind: "validation", Detail: fmt.Sprintf(format, a...)}
+}
+
+// splitList splits a comma-separated flag, without blanks and empty parts.
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// checkedList is splitList for a flag with a closed set of values.
+func checkedList(flag, value string, valid []string, hint string) ([]string, error) {
+	items := splitList(value)
+	if len(items) == 0 {
+		return nil, usageError("--%s is empty; valid values: %s", flag, strings.Join(valid, ", "))
+	}
+	for _, it := range items {
+		if !slices.Contains(valid, it) {
+			return nil, usageError("%q is not valid for --%s; valid values: %s%s", it, flag, strings.Join(valid, ", "), hint)
+		}
+	}
+	return items, nil
 }
 
 // parseTimeframe validates and returns the timeframe config.

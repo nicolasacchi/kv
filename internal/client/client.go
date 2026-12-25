@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -302,7 +303,7 @@ func (c *Client) doRequest(ctx context.Context, method, rawURL string, body io.R
 		}
 		_, _ = fmt.Fprintf(out, "--dry-run: would %s %s, no changes made\n", method, redact.URL(rawURL))
 		if len(bodyBytes) > 0 {
-			_, _ = fmt.Fprintf(out, "%s\n", redact.Body(bodyBytes))
+			_, _ = fmt.Fprintf(out, "%s\n", redactBody(bodyBytes))
 		}
 		return nil, ErrDryRun
 	}
@@ -310,7 +311,7 @@ func (c *Client) doRequest(ctx context.Context, method, rawURL string, body io.R
 	if c.verbose {
 		fmt.Fprintf(os.Stderr, "> %s %s\n", method, redact.URL(rawURL))
 		if len(bodyBytes) > 0 {
-			fmt.Fprintf(os.Stderr, "> Body: %s\n", redact.Body(bodyBytes))
+			fmt.Fprintf(os.Stderr, "> Body: %s\n", redactBody(bodyBytes))
 		}
 	}
 
@@ -334,7 +335,7 @@ func (c *Client) doRequest(ctx context.Context, method, rawURL string, body io.R
 	// Handle error responses
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if c.verbose {
-			fmt.Fprintf(os.Stderr, "< Body: %s\n", redact.Body(respBody))
+			fmt.Fprintf(os.Stderr, "< Body: %s\n", redactBody(respBody))
 		}
 		return nil, c.parseError(respBody, resp.StatusCode)
 	}
@@ -351,6 +352,15 @@ func (c *Client) doRequest(ctx context.Context, method, rawURL string, body io.R
 		return nil, fmt.Errorf("unexpected response format: %w", err)
 	}
 	return &apiResp, nil
+}
+
+// secretKeyRe finds the signing secret of a webhook, a key that the shared
+// redact package does not know.
+var secretKeyRe = regexp.MustCompile(`"secret_key"\s*:\s*"(?:[^"\\]|\\.)*"`)
+
+// redactBody is redact.Body that also masks secret_key.
+func redactBody(b []byte) string {
+	return redact.Body(secretKeyRe.ReplaceAll(b, []byte(`"secret_key":"`+redact.Marker+`"`)))
 }
 
 func (c *Client) setHeaders(req *http.Request) {

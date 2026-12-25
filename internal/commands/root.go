@@ -71,6 +71,20 @@ func getClient(cmd *cobra.Command) (*client.Client, error) {
 	return c, nil
 }
 
+// unlimitedResults reports an explicit --max-results 0: no cap, for agents too.
+func unlimitedResults() bool {
+	return maxResultsFlag == 0 && rootCmd.PersistentFlags().Changed("max-results")
+}
+
+// resolveMaxResults returns the row cap: the flag when it is given (0 = no cap),
+// else the CLAUDECODE default.
+func resolveMaxResults() int {
+	if unlimitedResults() {
+		return 0
+	}
+	return cliout.ResolveLimit(maxResultsFlag)
+}
+
 func isJSONMode() bool {
 	return output.IsJSON(jsonFlag, jqFlag)
 }
@@ -80,7 +94,7 @@ func isJSONMode() bool {
 // rows fetched so far are still printed, then the truncation error is returned
 // so the exit code is non-zero.
 func printList(command string, c *client.Client, ctx context.Context, path string, params url.Values) error {
-	limit := cliout.ResolveLimit(maxResultsFlag)
+	limit := resolveMaxResults()
 	data, more, err := c.GetAllMore(ctx, path, params, limit)
 	if err == nil && more {
 		noteCapped()
@@ -99,12 +113,12 @@ func printList(command string, c *client.Client, ctx context.Context, path strin
 // noteCapped says on stderr that the cap applied at fetch time left rows out;
 // clicore's own note cannot fire then, as it only sees the rows fetched.
 func noteCapped() {
-	limit := cliout.ResolveLimit(maxResultsFlag)
+	limit := resolveMaxResults()
 	if maxResultsFlag > 0 {
 		fmt.Fprintf(os.Stderr, "note: output capped to %d rows (--max-results); more exist, raise it to get them\n", limit)
 		return
 	}
-	fmt.Fprintf(os.Stderr, "note: output capped to %d rows (CLAUDECODE); more exist, pass --max-results N\n", limit)
+	fmt.Fprintf(os.Stderr, "note: output capped to %d rows (CLAUDECODE); more exist, pass --max-results N (0: no cap)\n", limit)
 }
 
 func isTruncated(err error) bool {
@@ -161,10 +175,12 @@ func addFullFlag(cmd *cobra.Command, command string) {
 }
 
 func printData(command string, data []byte) error {
-	// Agent-mode row cap: --max-results defaults to 0 (unlimited), so under
-	// CLAUDECODE an unbounded list caps to AgentRowCap; an explicit --max-results
-	// always wins. Shape preserved (stays an array).
-	data = cliout.CapAgentArrayFlag(data, maxResultsFlag, "max-results")
+	// Agent-mode row cap: with --max-results unset, a list under CLAUDECODE is
+	// capped to AgentRowCap; an explicit value always wins, 0 (no cap) included.
+	// Shape preserved (stays an array).
+	if !unlimitedResults() {
+		data = cliout.CapAgentArrayFlag(data, maxResultsFlag, "max-results")
+	}
 	return output.PrintData(command, data, isJSONMode(), jqFlag, rawFlag)
 }
 
@@ -176,6 +192,6 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&jqFlag, "jq", "", "Apply gjson path filter to JSON output")
 	rootCmd.PersistentFlags().BoolVar(&rawFlag, "raw", false, "Output raw JSON:API response without flattening")
 	rootCmd.PersistentFlags().BoolVar(&verboseFlag, "verbose", false, "Print request/response details to stderr")
-	rootCmd.PersistentFlags().IntVar(&maxResultsFlag, "max-results", 0, "Maximum results to return (0 = no cap, up to 50 pages; CLAUDECODE callers default to 100)")
+	rootCmd.PersistentFlags().IntVar(&maxResultsFlag, "max-results", 0, "Maximum results to return (0: no cap, up to 50 pages; unset: 100 under CLAUDECODE, else no cap)")
 	rootCmd.PersistentFlags().BoolVar(&noPaginateFlag, "no-paginate", false, "Return first page only, don't auto-paginate")
 }

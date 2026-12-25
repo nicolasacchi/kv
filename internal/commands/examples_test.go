@@ -53,7 +53,7 @@ func parseExample(args []string) error {
 }
 
 // Every example in README.md, CLAUDE.md and the help texts must parse, give the
-// required flags, and confirm the verbs that refuse to run without --yes. The
+// required flags, and confirm the verbs that refuse to run without --yes; none may have a value that kv refuses. The
 // examples run against a fake server, so a verb that gets the gate later is
 // covered too; other errors are ignored (the payload files of the examples do
 // not exist).
@@ -92,6 +92,9 @@ func TestExamplesAreComplete(t *testing.T) {
 			var apiErr *client.APIError
 			if errors.As(err, &apiErr) && apiErr.Kind == "write_locked" {
 				t.Errorf("%s: kv %s: needs --yes", source, strings.Join(args, " "))
+			}
+			if apiErr != nil && apiErr.Kind == "validation" && !strings.Contains(err.Error(), "has no e-mail address") {
+				t.Errorf("%s: kv %s: %v", source, strings.Join(args, " "), err)
 			}
 			if err != nil && missingFlag.MatchString(err.Error()) {
 				t.Errorf("%s: kv %s: %v", source, strings.Join(args, " "), err)
