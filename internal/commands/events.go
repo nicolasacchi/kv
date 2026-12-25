@@ -115,13 +115,17 @@ var eventsCreateCmd = &cobra.Command{
 			},
 		}
 
+		// The API requires the attribute even when there is nothing to send.
+		props := map[string]any{}
 		if propertiesJSON != "" {
-			var props map[string]any
 			if err := json.Unmarshal([]byte(propertiesJSON), &props); err != nil {
 				return fmt.Errorf("invalid --properties JSON: %w", err)
 			}
-			attrs["properties"] = props
+			if props == nil { // --properties null
+				props = map[string]any{}
+			}
 		}
+		attrs["properties"] = props
 
 		body := jsonapiBody("event", attrs)
 		resp, err := c.Post(ctx, "events", body)

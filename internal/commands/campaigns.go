@@ -47,7 +47,7 @@ var campaignsCmd = &cobra.Command{
 Examples:
   kv campaigns list --revision 2025-10-15 --status Sent
   kv campaigns get <ID>
-  kv campaigns report <ID> --timeframe last_30_days`,
+  kv campaigns report <ID> --conversion-metric-id <METRIC_ID> --timeframe last_30_days`,
 }
 
 var campaignsListCmd = &cobra.Command{

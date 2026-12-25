@@ -19,7 +19,7 @@ var segmentsCmd = &cobra.Command{
 Examples:
   kv segments list
   kv segments get <ID>
-  kv segments report <ID> --timeframe last_30_days`,
+  kv segments report <ID> --conversion-metric-id <METRIC_ID> --timeframe last_30_days`,
 }
 
 var segmentsListCmd = &cobra.Command{

@@ -21,7 +21,7 @@ var flowsCmd = &cobra.Command{
 Examples:
   kv flows list --status live
   kv flows get <ID>
-  kv flows report <ID> --timeframe last_30_days`,
+  kv flows report <ID> --conversion-metric-id <METRIC_ID> --timeframe last_30_days`,
 }
 
 var flowsListCmd = &cobra.Command{

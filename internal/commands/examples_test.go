@@ -16,6 +16,9 @@ import (
 var (
 	optionalPart = regexp.MustCompile(`\[[^\]]*\]`)
 	shellWord    = regexp.MustCompile(`"[^"]*"|'[^']*'|\S+`)
+	// Not "at least one attribute to update is required": the examples of those
+	// verbs show every attribute as "[optional]", and these are removed.
+	missingFlag = regexp.MustCompile(`^--.*(is|are) required`)
 )
 
 // kvExamples returns the arguments of every line of text that runs kv, with
@@ -49,10 +52,11 @@ func parseExample(args []string) error {
 	return cmd.ValidateArgs(cmd.Flags().Args())
 }
 
-// Every example in README.md, CLAUDE.md and the help texts must parse, and must
-// confirm the verbs that refuse to run without --yes. The examples run against
-// a fake server, so a verb that gets the gate later is covered too; errors other
-// than the refusal are ignored (the payload files of the examples do not exist).
+// Every example in README.md, CLAUDE.md and the help texts must parse, give the
+// required flags, and confirm the verbs that refuse to run without --yes. The
+// examples run against a fake server, so a verb that gets the gate later is
+// covered too; other errors are ignored (the payload files of the examples do
+// not exist).
 func TestExamplesAreComplete(t *testing.T) {
 	sources := map[string]string{}
 	for _, name := range []string{"README.md", "CLAUDE.md"} {
@@ -88,6 +92,9 @@ func TestExamplesAreComplete(t *testing.T) {
 			var apiErr *client.APIError
 			if errors.As(err, &apiErr) && apiErr.Kind == "write_locked" {
 				t.Errorf("%s: kv %s: needs --yes", source, strings.Join(args, " "))
+			}
+			if err != nil && missingFlag.MatchString(err.Error()) {
+				t.Errorf("%s: kv %s: %v", source, strings.Join(args, " "), err)
 			}
 		}
 	}
