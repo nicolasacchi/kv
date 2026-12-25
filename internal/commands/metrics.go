@@ -96,7 +96,7 @@ Group by: $flow, $campaign, $message, $variation, $attributed_channel
 
 Examples:
   kv metrics aggregates <ID> --measurements count,unique --interval day --start 2024-06-01 --end 2024-06-30
-  kv metrics aggregates <ID> --measurements count --by '$flow' --interval week`,
+  kv metrics aggregates <ID> --measurements count --by '$flow' --interval week --start 2024-06-01 --end 2024-06-30`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := context.Background()
