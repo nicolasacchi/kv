@@ -42,8 +42,9 @@ Usage examples:
   kv profiles get <ID>
   kv metrics aggregates <ID> --measurements count --interval day --start 2024-06-01 --end 2024-06-30
   kv campaigns report <ID> --conversion-metric-id <METRIC_ID> --timeframe last_30_days`,
-	SilenceUsage:  true,
-	SilenceErrors: true,
+	SilenceUsage:      true,
+	SilenceErrors:     true,
+	PersistentPreRunE: refuseBlank,
 }
 
 func SetVersion(v string) {

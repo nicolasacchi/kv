@@ -108,6 +108,9 @@ kv flows get QQeuKd --jq "name"
 
 Fleet-canonical table (`clicore/cierrors.ExitCodeFor`). **Changed:** auth was `3`, now `2`; not-found was folded into `1`, now `4`; CLI usage errors surface via cobra (exit 1).
 
+A blank argument or text flag, such as `profiles list --email "$EMAIL"` with the variable unset, exits 3 before any
+request: it is never read as "not given". Only `--jq` and `--api-key` may be blank.
+
 **Write-safety gate.** Every destructive verb — resource deletes (lists, segments,
 flows, templates, campaigns, coupons, catalog, tags, webhooks), `profiles suppress`,
 `profiles merge`, `campaigns send`, and the GDPR `privacy request-deletion` — refuses

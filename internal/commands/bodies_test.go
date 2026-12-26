@@ -341,11 +341,11 @@ func TestRefusedArguments(t *testing.T) {
 		requests   int
 	}{
 		{"campaigns send C1 --send-at 2030-01-01T00:00:00Z", "always sends immediately", 0},
-		{"campaigns send C1 --send-at=", "always sends immediately", 0},
+		{"campaigns send C1 --send-at=", "--send-at is blank", 0},
 		{"campaigns create --name N --channel sms", "--channel is not supported", 0},
 		{"campaigns create --name N --revision 2025-10-15", "needs revision 2026-10-15", 0},
 		{"campaigns create --name N --include ,", "--include is empty", 0},
-		{"campaigns create --name N --include L1 --exclude=", "--exclude is empty", 0},
+		{"campaigns create --name N --include L1 --exclude=", "--exclude is blank", 0},
 		{"segments create --name N", "--definition is required", 0},
 		{"segments create --name N --definition {}", "condition_groups", 0},
 		{"segments update S1 --definition null", "condition_groups", 0},
